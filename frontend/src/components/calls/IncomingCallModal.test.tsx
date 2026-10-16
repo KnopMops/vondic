@@ -79,19 +79,14 @@ describe('IncomingCallModal Draggable Logic', () => {
     } as any))
 
     
-    fireEvent.mouseDown(modal, { clientX: 50, clientY: 50 })
-    
-    
-    fireEvent.mouseMove(window, { clientX: -50, clientY: -50 })
-    
-    
+    fireEvent.pointerDown(modal, { clientX: 50, clientY: 50 })
+    fireEvent.pointerMove(window, { clientX: -50, clientY: -50 })
+
     expect(modal.style.left).toBe('0px')
     expect(modal.style.top).toBe('0px')
 
-    
-    fireEvent.mouseMove(window, { clientX: 2050, clientY: 2050 })
-    
-    
+    fireEvent.pointerMove(window, { clientX: 2050, clientY: 2050 })
+
     expect(modal.style.left).toBe('600px')
     expect(modal.style.top).toBe('700px')
   })

@@ -2,7 +2,7 @@
 import { renderHook, act, waitFor } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { useChannels } from '../hooks/useChannels'
-
+import { useAppSelector } from '@/lib/hooks'
 
 const mockStoreState = {
   auth: {
@@ -18,7 +18,6 @@ vi.mock('@/lib/hooks', () => ({
   useAppSelector: vi.fn((selector: any) => selector(mockStoreState)),
 }))
 
-
 const mockFetch = vi.fn()
 global.fetch = mockFetch
 
@@ -26,6 +25,7 @@ describe('useChannels', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockFetch.mockReset()
+    vi.mocked(useAppSelector).mockImplementation((selector: any) => selector(mockStoreState))
   })
 
   describe('createChannel', () => {
@@ -68,7 +68,6 @@ describe('useChannels', () => {
     })
 
     it('should handle 400 error with invalid input', async () => {
-      
       const errorResponse = {
         error: 'Название канала обязательно',
         code: 'INVALID_NAME',
@@ -82,13 +81,16 @@ describe('useChannels', () => {
 
       const { result } = renderHook(() => useChannels())
 
-      
-      await expect(
-        act(async () => {
+      let thrownError: any
+      await act(async () => {
+        try {
           await result.current.createChannel('', 'Description')
-        })
-      ).rejects.toThrow()
+        } catch (e) {
+          thrownError = e
+        }
+      })
 
+      expect(thrownError).toBeDefined()
       expect(result.current.error).toEqual({
         message: errorResponse.error,
         code: errorResponse.code,
@@ -97,7 +99,6 @@ describe('useChannels', () => {
     })
 
     it('should handle 401 unauthorized error', async () => {
-      
       const errorResponse = {
         error: 'Требуется авторизация',
         code: 'UNAUTHORIZED',
@@ -111,18 +112,20 @@ describe('useChannels', () => {
 
       const { result } = renderHook(() => useChannels())
 
-      
-      await expect(
-        act(async () => {
+      let thrownError: any
+      await act(async () => {
+        try {
           await result.current.createChannel('Test', 'Desc')
-        })
-      ).rejects.toThrow()
+        } catch (e) {
+          thrownError = e
+        }
+      })
 
+      expect(thrownError).toBeDefined()
       expect(result.current.error?.status).toBe(401)
     })
 
     it('should handle 405 method not allowed error', async () => {
-      
       const errorResponse = {
         error: 'Метод не поддерживается',
         code: 'METHOD_NOT_ALLOWED',
@@ -136,18 +139,20 @@ describe('useChannels', () => {
 
       const { result } = renderHook(() => useChannels())
 
-      
-      await expect(
-        act(async () => {
+      let thrownError: any
+      await act(async () => {
+        try {
           await result.current.createChannel('Test', 'Desc')
-        })
-      ).rejects.toThrow()
+        } catch (e) {
+          thrownError = e
+        }
+      })
 
+      expect(thrownError).toBeDefined()
       expect(result.current.error?.status).toBe(405)
     })
 
     it('should handle 409 conflict (channel already exists)', async () => {
-      
       const errorResponse = {
         error: 'Канал с таким названием уже существует',
         code: 'CHANNEL_EXISTS',
@@ -161,47 +166,55 @@ describe('useChannels', () => {
 
       const { result } = renderHook(() => useChannels())
 
-      
-      await expect(
-        act(async () => {
+      let thrownError: any
+      await act(async () => {
+        try {
           await result.current.createChannel('Existing Channel', 'Desc')
-        })
-      ).rejects.toThrow()
+        } catch (e) {
+          thrownError = e
+        }
+      })
 
+      expect(thrownError).toBeDefined()
       expect(result.current.error?.code).toBe('CHANNEL_EXISTS')
     })
 
     it('should handle network error', async () => {
-      
       mockFetch.mockRejectedValueOnce(new Error('Network error'))
 
       const { result } = renderHook(() => useChannels())
 
-      
-      await expect(
-        act(async () => {
+      let thrownError: any
+      await act(async () => {
+        try {
           await result.current.createChannel('Test', 'Desc')
-        })
-      ).rejects.toThrow()
+        } catch (e) {
+          thrownError = e
+        }
+      })
 
+      expect(thrownError).toBeDefined()
       expect(result.current.error?.code).toBe('NETWORK_ERROR')
     })
 
     it('should handle missing token', async () => {
-      
-      vi.mocked(require('@/lib/hooks').useAppSelector).mockImplementation(
+      vi.mocked(useAppSelector).mockImplementation(
         (selector: any) =>
           selector({ auth: { user: { ...mockStoreState.auth.user, access_token: null } } })
       )
 
       const { result } = renderHook(() => useChannels())
 
-      
-      await expect(
-        act(async () => {
+      let thrownError: any
+      await act(async () => {
+        try {
           await result.current.createChannel('Test', 'Desc')
-        })
-      ).rejects.toEqual({
+        } catch (e) {
+          thrownError = e
+        }
+      })
+
+      expect(thrownError).toEqual({
         message: 'Требуется авторизация. Пожалуйста, войдите в аккаунт',
         code: 'UNAUTHORIZED',
       })
@@ -356,7 +369,6 @@ describe('useChannels', () => {
     })
 
     it('should handle invalid invite code', async () => {
-      
       mockFetch.mockResolvedValueOnce({
         ok: false,
         status: 400,
@@ -365,12 +377,16 @@ describe('useChannels', () => {
 
       const { result } = renderHook(() => useChannels())
 
-      
-      await expect(
-        act(async () => {
+      let thrownError: any
+      await act(async () => {
+        try {
           await result.current.joinChannel('INVALID')
-        })
-      ).rejects.toThrow()
+        } catch (e) {
+          thrownError = e
+        }
+      })
+
+      expect(thrownError).toBeDefined()
     })
   })
 })

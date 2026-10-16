@@ -72,17 +72,16 @@ export const useChannels = () => {
 				setChannels(prev => [...prev, newChannel])
 				return newChannel
 			} catch (err: any) {
-				
-				if (!err.message) {
-					const networkError: ChannelError = {
-						message: 'Ошибка сети. Проверьте подключение к интернету',
-						code: 'NETWORK_ERROR',
-					}
-					setError(networkError)
-					throw networkError
+				if (err && typeof err === 'object' && err.status !== undefined) {
+					setError(err)
+					throw err
 				}
-				setError(err)
-				throw err
+				const networkError: ChannelError = {
+					message: err?.message || 'Ошибка сети. Проверьте подключение к интернету',
+					code: 'NETWORK_ERROR',
+				}
+				setError(networkError)
+				throw networkError
 			} finally {
 				setIsLoading(false)
 			}
@@ -113,7 +112,7 @@ export const useChannels = () => {
 				})
 				return channel
 			} catch (err: any) {
-				setError(err.message)
+				setError({ message: err?.message || 'Failed to join channel' })
 				throw err
 			} finally {
 				setIsLoading(false)

@@ -1189,7 +1189,11 @@ export const useChat = (
 						)
 
 						if (activeChatKeyRef.current !== `group_${groupId}`) return
-						setMessages(prev => [...(decryptedHistory as Message[]), ...prev])
+						setMessages(prev => {
+							const existingIds = new Set(prev.map(m => m.id))
+							const fresh = (decryptedHistory as Message[]).filter(m => !existingIds.has(m.id))
+							return [...fresh, ...prev]
+						})
 						setOffset(prev => prev + HISTORY_PAGE_SIZE)
 						setIsLoading(false)
 						socket.off('group_history', handleMoreHistory)
@@ -1263,7 +1267,11 @@ export const useChat = (
 				)
 
 				if (activeChatKeyRef.current !== activeChatId) return
-				setMessages(prev => [...(decryptedHistory as Message[]), ...prev])
+				setMessages(prev => {
+					const existingIds = new Set(prev.map(m => m.id))
+					const fresh = (decryptedHistory as Message[]).filter(m => !existingIds.has(m.id))
+					return [...fresh, ...prev]
+				})
 				setOffset(prev => prev + HISTORY_PAGE_SIZE)
 			}
 		} catch (err) {
@@ -1290,6 +1298,16 @@ export const useChat = (
 	useEffect(() => {
 		if (!socket || (!targetUserId && !channelId && !groupId)) return
 
+		const addOrUpdateMessage = (prev: Message[], msg: Message): Message[] => {
+			const idx = prev.findIndex(m => m.id === msg.id)
+			if (idx !== -1) {
+				const copy = [...prev]
+				copy[idx] = { ...copy[idx], ...msg }
+				return copy
+			}
+			return [...prev, msg]
+		}
+
 		const handleReceiveMessage = (data: any) => {
 			console.log('handleReceiveMessage raw:', data)
 			// Handle Channel Message
@@ -1309,7 +1327,7 @@ export const useChat = (
 					attachments: data.attachments,
 				}
 				const decrypted = decryptMessage(newMessage)
-				setMessages(prevMessages => [...prevMessages, decrypted as Message])
+				setMessages(prevMessages => addOrUpdateMessage(prevMessages, decrypted as Message))
 				void saveCachedMessage(decrypted as Message, `channel_${channelId}`)
 				return
 			}
@@ -1331,7 +1349,7 @@ export const useChat = (
 					attachments: data.attachments,
 				}
 				const decrypted = decryptMessage(newMessage)
-				setMessages(prevMessages => [...prevMessages, decrypted as Message])
+				setMessages(prevMessages => addOrUpdateMessage(prevMessages, decrypted as Message))
 				void saveCachedMessage(decrypted as Message, `group_${groupId}`)
 				return
 			}
@@ -1364,7 +1382,7 @@ export const useChat = (
 					extra: data.extra,
 				}
 				const decrypted = decryptMessage(newMessage)
-				setMessages(prevMessages => [...prevMessages, decrypted as Message])
+				setMessages(prevMessages => addOrUpdateMessage(prevMessages, decrypted as Message))
 				if (currentUserId && targetUserId) {
 					void saveCachedMessage(decrypted as Message, `dm_${[currentUserId, targetUserId].sort().join('_')}`)
 				}
@@ -1393,7 +1411,7 @@ export const useChat = (
 					extra: msg.extra,
 				}
 				const decrypted = decryptMessage(newMessage)
-				setMessages(prevMessages => [...prevMessages, decrypted as Message])
+				setMessages(prevMessages => addOrUpdateMessage(prevMessages, decrypted as Message))
 				void saveCachedMessage(decrypted as Message, `channel_${channelId}`)
 				return
 			}
@@ -1416,7 +1434,7 @@ export const useChat = (
 					extra: msg.extra,
 				}
 				const decrypted = decryptMessage(newMessage)
-				setMessages(prevMessages => [...prevMessages, decrypted as Message])
+				setMessages(prevMessages => addOrUpdateMessage(prevMessages, decrypted as Message))
 				void saveCachedMessage(decrypted as Message, `group_${groupId}`)
 				return
 			}
@@ -1448,7 +1466,7 @@ export const useChat = (
 					extra: msg.extra,
 				}
 				const decrypted = decryptMessage(newMessage)
-				setMessages(prevMessages => [...prevMessages, decrypted as Message])
+				setMessages(prevMessages => addOrUpdateMessage(prevMessages, decrypted as Message))
 				if (currentUserId && targetUserId) {
 					void saveCachedMessage(decrypted as Message, `dm_${[currentUserId, targetUserId].sort().join('_')}`)
 				}

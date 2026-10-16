@@ -12,3 +12,11 @@ Object.defineProperty(window, 'innerHeight', { value: 768, writable: true })
 
 HTMLMediaElement.prototype.play = vi.fn().mockResolvedValue(undefined)
 HTMLMediaElement.prototype.pause = vi.fn()
+
+// @ts-ignore
+globalThis.IS_REACT_ACT_ENVIRONMENT = true
+global.requestAnimationFrame = (cb: FrameRequestCallback) => {
+	cb(performance.now())
+	return 0
+}
+global.cancelAnimationFrame = () => {}
