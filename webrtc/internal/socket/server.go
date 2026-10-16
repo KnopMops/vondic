@@ -156,6 +156,12 @@ func stringsTrimBearer(val string) string {
 
 func (sm *ServerManager) registerUserConnection(client *socketio.Socket, userID, username string) {
 	sid := string(client.Id())
+
+	// Avoid redundant re-registration if already authenticated on this socket
+	if existingUID, ok := sm.socketUsers.Load(sid); ok && existingUID == userID {
+		return
+	}
+
 	sm.socketUsers.Store(sid, userID)
 	sm.userNames.Store(sid, username)
 
@@ -164,11 +170,10 @@ func (sm *ServerManager) registerUserConnection(client *socketio.Socket, userID,
 	socketsMap := actual.(*sync.Map)
 	socketsMap.Store(sid, client)
 
-	// Join individual rooms
-	client.Join(socketio.Room(userID))
+	// Join user room
 	client.Join(socketio.Room(fmt.Sprintf("user_%s", userID)))
 
-	// Update DB presence
+	// Update DB presence (throttled inside repo)
 	_ = sm.repo.UpdateUserStatus(userID, "online", &sid)
 
 	// Notify client of success
@@ -225,6 +230,19 @@ func (sm *ServerManager) handleDisconnect(client *socketio.Socket) {
 	log.Printf("[Socket.IO] Disconnected: %s (user: %s)", sid, userID)
 }
 
+func (sm *ServerManager) IsUserOnline(userID string) bool {
+	if actual, ok := sm.userSockets.Load(userID); ok {
+		socketsMap := actual.(*sync.Map)
+		hasAny := false
+		socketsMap.Range(func(key, value any) bool {
+			hasAny = true
+			return false
+		})
+		return hasAny
+	}
+	return false
+}
+
 func (sm *ServerManager) GetUserSocketID(userID string) (string, bool) {
 	if actual, ok := sm.userSockets.Load(userID); ok {
 		socketsMap := actual.(*sync.Map)
@@ -243,7 +261,7 @@ func (sm *ServerManager) GetUserSocketID(userID string) (string, bool) {
 }
 
 func (sm *ServerManager) EmitToUser(userID, event string, payload any) bool {
-	sm.IO.To(socketio.Room(userID)).To(socketio.Room(fmt.Sprintf("user_%s", userID))).Emit(event, payload)
+	sm.IO.To(socketio.Room(fmt.Sprintf("user_%s", userID))).Emit(event, payload)
 	return true
 }
 

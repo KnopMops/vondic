@@ -113,8 +113,8 @@ class Settings(BaseSettings):
     STRIPE_SECRET_KEY: str | None = os.environ.get("STRIPE_SECRET_KEY")
     STRIPE_WEBHOOK_SECRET: str | None = os.environ.get("STRIPE_WEBHOOK_SECRET")
     OLLAMA_API_URL: str = os.environ.get("OLLAMA_API_URL", "http://localhost:11434")
-    OLLAMA_MODEL: str = os.environ.get("OLLAMA_MODEL", "llama3.1")
-    SESSION_TTL_SECONDS: int = int(os.environ.get("SESSION_TTL_SECONDS", "259200"))
+    SESSION_TTL_SECONDS: int = int(os.environ.get("SESSION_TTL_SECONDS", "2592000"))
+    VONDIC_PROXY_SECRET: str = os.environ.get("VONDIC_PROXY_SECRET", "")
     FRONTEND_URL: str = os.environ.get("FRONTEND_URL", "http://localhost:3000")
     MESSAGE_ENCRYPTION_KEY: str = os.environ.get(
         "MESSAGE_ENCRYPTION_KEY", "mPuUjRV-t-5eeaSrEFhVh4yZud-L7rv31SjYdXx9uIU=")

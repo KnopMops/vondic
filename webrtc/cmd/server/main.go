@@ -36,6 +36,12 @@ func main() {
 			log.Printf("[Main] Warning: PostgreSQL connection failed: %v", err)
 		} else {
 			repo = db.NewRepository(database, cryptoSvc, cfg.SecretKey)
+			if cfg.RedisURL != "" {
+				redisClient := db.NewRedisClient(cfg.RedisURL)
+				if redisClient != nil {
+					repo.SetRedisClient(redisClient)
+				}
+			}
 		}
 	} else {
 		log.Println("[Main] Warning: DATABASE_URL not set")

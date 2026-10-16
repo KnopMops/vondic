@@ -153,35 +153,56 @@ func (sm *ServerManager) bindChatHandlers(client *socketio.Socket) {
 		}
 		client.Emit("message_sent", sentPayload)
 
-		// 2. Deliver to recipients
+		// 2. Deliver to recipients (excluding sender)
 		if channelID != "" {
 			fullPayload["channel_id"] = channelID
-			sm.IO.To(socketio.Room(fmt.Sprintf("channel_%s", channelID))).Emit("receive_message", fullPayload)
+			client.To(socketio.Room(fmt.Sprintf("channel_%s", channelID))).Emit("receive_message", fullPayload)
+			parts, _ := sm.repo.GetChannelParticipants(channelID)
+			if len(parts) == 0 {
+				if ownerID, err := sm.repo.GetChannelOwner(channelID); err == nil && ownerID != "" {
+					parts = []string{ownerID}
+				}
+			}
+			for _, pid := range parts {
+				if pid != senderID {
+					sm.EmitToUser(pid, "receive_message", fullPayload)
+				}
+			}
 		} else if groupID != "" {
 			fullPayload["group_id"] = groupID
-			sm.IO.To(socketio.Room(fmt.Sprintf("group_%s", groupID))).Emit("receive_message", fullPayload)
+			client.To(socketio.Room(fmt.Sprintf("group_%s", groupID))).Emit("receive_message", fullPayload)
+			parts, _ := sm.repo.GetGroupMembers(groupID)
+			for _, pid := range parts {
+				if pid != senderID {
+					sm.EmitToUser(pid, "receive_message", fullPayload)
+				}
+			}
 		} else if targetUserID != "" {
 			fullPayload["target_id"] = targetUserID
 			fullPayload["target_user_id"] = targetUserID
-			targetSID, isOnline := sm.GetUserSocketID(targetUserID)
-			if isOnline {
-				sm.IO.To(socketio.Room(targetSID)).Emit("receive_message", fullPayload)
+			if targetUserID != senderID {
+				if sm.IsUserOnline(targetUserID) {
+					sm.EmitToUser(targetUserID, "receive_message", fullPayload)
+				} else {
+					// Offline push notification
+					senderName := "Новое сообщение"
+					if uVal, ok := sm.userNames.Load(sid); ok {
+						senderName = uVal.(string)
+					}
+					bodyText := content
+					if isEncProxy {
+						bodyText = "🔒 Зашифрованное сообщение"
+					} else if len(bodyText) > 60 {
+						bodyText = bodyText[:60] + "..."
+					}
+					sm.notifier.PushNotifyUser(targetUserID, senderName, bodyText, map[string]interface{}{
+						"message_id": msgID,
+						"sender_id":  senderID,
+					})
+				}
 			} else {
-				// Offline push notification
-				senderName := "Новое сообщение"
-				if uVal, ok := sm.userNames.Load(sid); ok {
-					senderName = uVal.(string)
-				}
-				bodyText := content
-				if isEncProxy {
-					bodyText = "🔒 Зашифрованное сообщение"
-				} else if len(bodyText) > 60 {
-					bodyText = bodyText[:60] + "..."
-				}
-				sm.notifier.PushNotifyUser(targetUserID, senderName, bodyText, map[string]interface{}{
-					"message_id": msgID,
-					"sender_id":  senderID,
-				})
+				// Note to self / saved messages: deliver only to other sessions of the user
+				client.To(socketio.Room(fmt.Sprintf("user_%s", senderID))).Emit("receive_message", fullPayload)
 			}
 		}
 	})

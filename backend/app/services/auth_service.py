@@ -22,6 +22,34 @@ class AuthService:
         return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
     @staticmethod
+    def _store_session_in_redis(user: User, raw_access: str, session: UserSession | None = None, device_type: str = "web"):
+        """Store full session details in Redis with 30-day TTL for instant auth in FastAPI and Go WebRTC."""
+        try:
+            lookup = raw_access.split(".", 1)[0] if "." in raw_access else raw_access
+            session_data = {
+                "id": str(user.id),
+                "user_id": str(user.id),
+                "username": user.username or "",
+                "email": user.email or "",
+                "role": getattr(user, "role", "user") or "user",
+                "avatar_url": getattr(user, "avatar_url", None) or "",
+                "banner_url": getattr(user, "banner_url", None) or "",
+                "is_verified": int(getattr(user, "is_verified", 0) or 0),
+                "is_blocked": int(getattr(user, "is_blocked", 0) or 0),
+                "is_blocked_system": int(getattr(user, "is_blocked_system", 0) or 0),
+                "device_type": device_type,
+                "session_id": str(session.id) if session else None,
+                "created_at": datetime.utcnow().isoformat(),
+                "expires_at": (datetime.utcnow() + timedelta(days=30)).isoformat(),
+            }
+            # 30 days = 2592000 seconds
+            cache.set(f"session:{raw_access}", session_data, timeout=2592000)
+            if lookup != raw_access:
+                cache.set(f"session:{lookup}", session_data, timeout=2592000)
+        except Exception as e:
+            pass
+
+    @staticmethod
     def _create_session(user: User, raw_access: str, raw_refresh: str,
                         device_type: str = "web", device_name: str | None = None,
                         ip_address: str | None = None) -> UserSession:
@@ -54,6 +82,7 @@ class AuthService:
             expires_at=expires_at,
         )
         db.session.add(session)
+        AuthService._store_session_in_redis(user, raw_access, session=session, device_type=device_type)
         return session
 
     @staticmethod
@@ -154,6 +183,39 @@ class AuthService:
         token = (access_token or "").strip()
         if not token:
             return None, "Invalid or expired token"
+
+        lookup = token.split(".", 1)[0] if "." in token else None
+
+        # 1. Fast Redis 30-Day Session Cache Lookup (eliminates 50-100ms Argon2 CPU verify)
+        cached_sess = None
+        if lookup:
+            cached_sess = cache.get(f"session:{lookup}")
+        if not cached_sess:
+            cached_sess = cache.get(f"session:{token}")
+
+        if isinstance(cached_sess, dict):
+            cached_uid = cached_sess.get("user_id") or cached_sess.get("id")
+            if cached_uid:
+                fp = AuthService._hash_token(token)
+                revoked = cache.get(f"revoked_tokens:{cached_uid}") or []
+                if isinstance(revoked, list) and fp and fp in revoked:
+                    return None, "Invalid or expired token"
+
+                if cached_sess.get("is_blocked"):
+                    return None, "User is blocked"
+
+                try:
+                    user = User.query.get(cached_uid)
+                    if user:
+                        if user.is_blocked:
+                            return None, "User is blocked"
+                        return user, None
+                except Exception:
+                    try:
+                        db.session.rollback()
+                    except Exception:
+                        pass
+
         user = None
         if "." in token:
             lookup, _, _sec = token.partition(".")
@@ -258,6 +320,9 @@ class AuthService:
             return None, "Invalid or expired token"
         if user.is_blocked:
             return None, "User is blocked"
+
+        # Cache in Redis for 30 days
+        AuthService._store_session_in_redis(user, token)
         return user, None
 
     @staticmethod
@@ -522,7 +587,9 @@ class AuthService:
             if access_hash and access_hash not in revoked:
                 revoked.append(access_hash)
             lookup = access_token.split(".", 1)[0] if "." in access_token else None
+            cache.delete(f"session:{access_token}")
             if lookup:
+                cache.delete(f"session:{lookup}")
                 sess = UserSession.query.filter_by(access_token_lookup=lookup).first()
                 if sess:
                     db.session.delete(sess)
@@ -536,6 +603,7 @@ class AuthService:
 
         cache.delete(f"sessions:{user.id}")
         cache.delete(f"sessions_json:{user.id}")
+        cache.delete(f"session:{user.id}")
 
         user.access_token = None
         user.refresh_token = None

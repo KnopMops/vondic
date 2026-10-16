@@ -10,8 +10,8 @@ export async function fetchBackend(path: string, init?: RequestInit): Promise<Re
 	return fetch(`${base}${path}`, init)
 }
 const REFRESH_TOKEN_KEY = 'refresh_token'
-/** 3 дня — после этого нужен повторный вход */
-const SESSION_MAX_AGE_SECONDS = 3 * 24 * 60 * 60
+/** 30 дней сессии (Redis + Cookies TTL) */
+const SESSION_MAX_AGE_SECONDS = 30 * 24 * 60 * 60
 
 
 export async function getAccessToken(

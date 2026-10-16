@@ -21,8 +21,8 @@ class UserSession(Base):
     last_active = Column(DateTime, default=datetime.utcnow)
     expires_at = Column(DateTime, nullable=True)
 
-    MAX_SESSIONS = 3
-    WEB_SESSION_TTL = timedelta(days=7)
+    MAX_SESSIONS = 5
+    WEB_SESSION_TTL = timedelta(days=30)
 
     def is_expired(self):
         if self.expires_at is None:

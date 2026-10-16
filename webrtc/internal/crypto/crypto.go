@@ -46,7 +46,7 @@ func (c *CryptoService) EncryptPayload(value string) string {
 	if value == "" {
 		return ""
 	}
-	if strings.HasPrefix(value, "e2e:") || strings.HasPrefix(value, "encproxy:") {
+	if strings.HasPrefix(value, "e2e:") || strings.HasPrefix(value, "encproxy:") || strings.HasPrefix(value, "mt:") {
 		return value
 	}
 	enc, err := c.mtprotoEncrypt([]byte(value))

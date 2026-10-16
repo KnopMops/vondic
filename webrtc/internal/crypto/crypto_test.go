@@ -41,6 +41,11 @@ func TestCryptoService_Passthrough(t *testing.T) {
 	if svc.EncryptPayload(encproxy) != encproxy {
 		t.Fatalf("encproxy payload should pass through untouched")
 	}
+
+	mt := "mt:existing_mt_payload"
+	if svc.EncryptPayload(mt) != mt {
+		t.Fatalf("mt: payload should pass through untouched to avoid double encryption")
+	}
 }
 
 func TestHashToken(t *testing.T) {

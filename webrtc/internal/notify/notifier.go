@@ -15,67 +15,93 @@ type Notifier struct {
 	conn      *amqp.Connection
 	ch        *amqp.Channel
 	mu        sync.Mutex
+	stopCh    chan struct{}
 }
 
 func NewNotifier(rabbitURL string) *Notifier {
-	n := &Notifier{rabbitURL: rabbitURL}
+	n := &Notifier{
+		rabbitURL: rabbitURL,
+		stopCh:    make(chan struct{}),
+	}
 	n.connect()
 	go n.reconnectLoop()
 	return n
 }
 
 func (n *Notifier) reconnectLoop() {
-	ticker := time.NewTicker(5 * time.Second)
-	defer ticker.Stop()
-	for range ticker.C {
-		n.mu.Lock()
-		closed := n.conn == nil || n.conn.IsClosed() || n.ch == nil || n.ch.IsClosed()
-		n.mu.Unlock()
-		if closed {
-			n.connect()
+	backoff := 2 * time.Second
+	for {
+		select {
+		case <-n.stopCh:
+			return
+		case <-time.After(backoff):
+			n.mu.Lock()
+			needsConn := n.conn == nil || n.conn.IsClosed()
+			needsChan := n.ch == nil || n.ch.IsClosed()
+			n.mu.Unlock()
+
+			if needsConn || needsChan {
+				if n.connect() {
+					backoff = 2 * time.Second
+				} else {
+					if backoff < 10*time.Second {
+						backoff += 2 * time.Second
+					}
+				}
+			}
 		}
 	}
 }
 
-func (n *Notifier) connect() {
+func (n *Notifier) connect() bool {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 
-	if n.conn != nil && !n.conn.IsClosed() {
-		return
+	// 1. Ensure TCP connection is active
+	if n.conn == nil || n.conn.IsClosed() {
+		if n.ch != nil {
+			_ = n.ch.Close()
+			n.ch = nil
+		}
+		conn, err := amqp.Dial(n.rabbitURL)
+		if err != nil {
+			log.Printf("[Notifier] RabbitMQ connecting to %s... (%v)", n.rabbitURL, err)
+			return false
+		}
+		n.conn = conn
 	}
 
-	conn, err := amqp.Dial(n.rabbitURL)
-	if err != nil {
-		log.Printf("[Notifier] RabbitMQ connection failed: %v", err)
-		return
+	// 2. Ensure Channel is active
+	if n.ch == nil || n.ch.IsClosed() {
+		ch, err := n.conn.Channel()
+		if err != nil {
+			log.Printf("[Notifier] RabbitMQ channel open failed: %v", err)
+			_ = n.conn.Close()
+			n.conn = nil
+			return false
+		}
+
+		_, err = ch.QueueDeclare(
+			"push_queue", // name
+			true,         // durable
+			false,        // delete when unused
+			false,        // exclusive
+			false,        // no-wait
+			nil,          // arguments
+		)
+		if err != nil {
+			log.Printf("[Notifier] RabbitMQ queue declare failed: %v", err)
+			_ = ch.Close()
+			_ = n.conn.Close()
+			n.conn = nil
+			n.ch = nil
+			return false
+		}
+		n.ch = ch
+		log.Println("[Notifier] Connected to RabbitMQ push_queue successfully")
 	}
 
-	ch, err := conn.Channel()
-	if err != nil {
-		conn.Close()
-		log.Printf("[Notifier] RabbitMQ channel open failed: %v", err)
-		return
-	}
-
-	_, err = ch.QueueDeclare(
-		"push_queue", // name
-		true,         // durable
-		false,        // delete when unused
-		false,        // exclusive
-		false,        // no-wait
-		nil,          // arguments
-	)
-	if err != nil {
-		ch.Close()
-		conn.Close()
-		log.Printf("[Notifier] RabbitMQ queue declare failed: %v", err)
-		return
-	}
-
-	n.conn = conn
-	n.ch = ch
-	log.Println("[Notifier] Connected to RabbitMQ push_queue successfully")
+	return true
 }
 
 func (n *Notifier) PushNotifyUser(userID, title, body string, data map[string]interface{}) bool {
@@ -102,13 +128,7 @@ func (n *Notifier) publish(queueName string, payload map[string]interface{}) boo
 	n.mu.Lock()
 	defer n.mu.Unlock()
 
-	if n.ch == nil || (n.conn != nil && n.conn.IsClosed()) {
-		n.mu.Unlock()
-		n.connect()
-		n.mu.Lock()
-	}
-
-	if n.ch == nil {
+	if n.ch == nil || n.ch.IsClosed() || n.conn == nil || n.conn.IsClosed() {
 		return false
 	}
 
@@ -141,12 +161,15 @@ func (n *Notifier) publish(queueName string, payload map[string]interface{}) boo
 }
 
 func (n *Notifier) Close() {
+	close(n.stopCh)
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.ch != nil {
 		_ = n.ch.Close()
+		n.ch = nil
 	}
 	if n.conn != nil {
 		_ = n.conn.Close()
+		n.conn = nil
 	}
 }

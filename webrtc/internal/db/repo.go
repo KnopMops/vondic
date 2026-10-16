@@ -1,9 +1,11 @@
 package db
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -13,10 +15,24 @@ import (
 	"vondic/webrtc/internal/crypto"
 )
 
+type authCacheItem struct {
+	user      *User
+	expiresAt time.Time
+}
+
+type statusCacheItem struct {
+	status    string
+	socketID  string
+	updatedAt time.Time
+}
+
 type Repository struct {
-	db     *gorm.DB
-	crypto *crypto.CryptoService
-	secret []byte
+	db          *gorm.DB
+	crypto      *crypto.CryptoService
+	redis       *RedisClient
+	secret      []byte
+	authCache   sync.Map // token -> authCacheItem
+	statusCache sync.Map // userID -> statusCacheItem
 }
 
 func NewRepository(database *Database, cryptoSvc *crypto.CryptoService, secretKey string) *Repository {
@@ -27,10 +43,42 @@ func NewRepository(database *Database, cryptoSvc *crypto.CryptoService, secretKe
 	}
 }
 
-// AuthenticateToken verifies JWT, session token, user direct token, or OAuth token in DB and returns the User
+func (r *Repository) SetRedisClient(rc *RedisClient) {
+	r.redis = rc
+}
+
+// AuthenticateToken verifies JWT, session token, user direct token, or OAuth token in DB and returns the User.
+// Uses Redis 30-day session cache and an in-memory TTL cache to eliminate repeated DB and CPU-heavy Argon2id operations on every request.
 func (r *Repository) AuthenticateToken(token string) (*User, error) {
 	if token == "" {
 		return nil, errors.New("empty token")
+	}
+
+	// 0. Check in-memory auth cache (sub-millisecond return)
+	if cached, ok := r.authCache.Load(token); ok {
+		item := cached.(authCacheItem)
+		if time.Now().Before(item.expiresAt) {
+			return item.user, nil
+		}
+		r.authCache.Delete(token)
+	}
+
+	// 0b. Check shared 30-day Redis session cache (created by backend on login)
+	if r.redis != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+
+		lookupKey := crypto.TokenLookupKey(token)
+		if u, err := r.redis.GetUserSession(ctx, token); err == nil && u != nil {
+			r.cacheUser(token, u)
+			return u, nil
+		}
+		if lookupKey != "" {
+			if u, err := r.redis.GetUserSession(ctx, lookupKey); err == nil && u != nil {
+				r.cacheUser(token, u)
+				return u, nil
+			}
+		}
 	}
 
 	// 1. Try parsing as JWT
@@ -48,6 +96,7 @@ func (r *Repository) AuthenticateToken(token string) (*User, error) {
 		if uid != "" {
 			var user User
 			if err := r.db.Where("id = ?", uid).First(&user).Error; err == nil {
+				r.cacheUser(token, &user)
 				return &user, nil
 			}
 		}
@@ -62,12 +111,14 @@ func (r *Repository) AuthenticateToken(token string) (*User, error) {
 				if crypto.VerifyArgon2id(token, session.AccessTokenHash) {
 					var user User
 					if err := r.db.Where("id = ?", session.UserID).First(&user).Error; err == nil {
+						r.cacheUser(token, &user)
 						return &user, nil
 					}
 				}
 			} else {
 				var user User
 				if err := r.db.Where("id = ?", session.UserID).First(&user).Error; err == nil {
+					r.cacheUser(token, &user)
 					return &user, nil
 				}
 			}
@@ -81,6 +132,7 @@ func (r *Repository) AuthenticateToken(token string) (*User, error) {
 			if session.ExpiresAt == nil || session.ExpiresAt.After(time.Now()) {
 				var user User
 				if err := r.db.Where("id = ?", session.UserID).First(&user).Error; err == nil {
+					r.cacheUser(token, &user)
 					return &user, nil
 				}
 			}
@@ -92,9 +144,11 @@ func (r *Repository) AuthenticateToken(token string) (*User, error) {
 	if err := r.db.Where("id = ? OR access_token = ? OR access_token_lookup = ? OR access_token_lookup = ?", token, token, lookupKey, legacyKey).First(&user).Error; err == nil {
 		if user.AccessToken != nil && strings.HasPrefix(*user.AccessToken, "$argon2id$") {
 			if crypto.VerifyArgon2id(token, *user.AccessToken) {
+				r.cacheUser(token, &user)
 				return &user, nil
 			}
 		} else {
+			r.cacheUser(token, &user)
 			return &user, nil
 		}
 	}
@@ -105,6 +159,7 @@ func (r *Repository) AuthenticateToken(token string) (*User, error) {
 		if oauth.ExpiresAt == nil || oauth.ExpiresAt.After(time.Now()) {
 			var u User
 			if err := r.db.Where("id = ?", oauth.UserID).First(&u).Error; err == nil {
+				r.cacheUser(token, &u)
 				return &u, nil
 			}
 		}
@@ -113,6 +168,37 @@ func (r *Repository) AuthenticateToken(token string) (*User, error) {
 	return nil, errors.New("invalid or expired token")
 }
 
+func (r *Repository) cacheUser(token string, user *User) {
+	if token == "" || user == nil {
+		return
+	}
+	r.authCache.Store(token, authCacheItem{
+		user:      user,
+		expiresAt: time.Now().Add(5 * time.Minute),
+	})
+	if r.redis != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		lookupKey := crypto.TokenLookupKey(token)
+		_ = r.redis.SetUserSession(ctx, token, user, 30*24*time.Hour)
+		if lookupKey != "" {
+			_ = r.redis.SetUserSession(ctx, lookupKey, user, 30*24*time.Hour)
+		}
+	}
+}
+
+func (r *Repository) InvalidateToken(token string) {
+	r.authCache.Delete(token)
+	if r.redis != nil && token != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		lookupKey := crypto.TokenLookupKey(token)
+		_ = r.redis.client.Del(ctx, "session:"+token).Err()
+		if lookupKey != "" {
+			_ = r.redis.client.Del(ctx, "session:"+lookupKey).Err()
+		}
+	}
+}
 
 func (r *Repository) GetUser(userID string) (*User, error) {
 	var user User
@@ -125,6 +211,19 @@ func (r *Repository) GetUser(userID string) (*User, error) {
 
 func (r *Repository) UpdateUserStatus(userID, status string, socketID *string) error {
 	now := time.Now()
+	sid := ""
+	if socketID != nil {
+		sid = *socketID
+	}
+
+	// Throttle redundant DB updates if status and socket didn't change and updated recently (< 30s)
+	if val, ok := r.statusCache.Load(userID); ok {
+		item := val.(statusCacheItem)
+		if item.status == status && item.socketID == sid && now.Sub(item.updatedAt) < 30*time.Second {
+			return nil
+		}
+	}
+
 	updates := map[string]interface{}{
 		"status":    status,
 		"last_seen": now,
@@ -132,7 +231,15 @@ func (r *Repository) UpdateUserStatus(userID, status string, socketID *string) e
 	if socketID != nil {
 		updates["socket_id"] = *socketID
 	}
-	return r.db.Model(&User{}).Where("id = ?", userID).Updates(updates).Error
+	err := r.db.Model(&User{}).Where("id = ?", userID).Updates(updates).Error
+	if err == nil {
+		r.statusCache.Store(userID, statusCacheItem{
+			status:    status,
+			socketID:  sid,
+			updatedAt: now,
+		})
+	}
+	return err
 }
 
 func (r *Repository) GetOnlineUsersCount() (int64, error) {
@@ -167,7 +274,8 @@ func (r *Repository) GetMessagesHistory(viewerID, targetID string, limit, offset
 	}
 	var clearedAt *time.Time
 	var clear ChatClear
-	if err := r.db.Where("user_id = ? AND peer_id = ? AND chat_type = ?", viewerID, targetID, "dm").First(&clear).Error; err == nil {
+	// Use Limit(1).Find instead of First to avoid GORM 'record not found' error logs when no clear exists
+	if err := r.db.Where("user_id = ? AND peer_id = ? AND chat_type = ?", viewerID, targetID, "dm").Limit(1).Find(&clear).Error; err == nil && clear.UserID != "" {
 		clearedAt = &clear.ClearedAt
 	}
 
