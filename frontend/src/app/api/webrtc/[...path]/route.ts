@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getWebrtcUrl } from '@/lib/server-urls'
+import { withVondicProxyHeaders } from '@/lib/proxy-headers'
 
 type RouteParams = {
 	params: Promise<{
@@ -24,10 +25,13 @@ async function proxyToWebRTC(req: NextRequest, params: { path: string[] }) {
 	if (authorization) {
 		headers['Authorization'] = authorization
 	}
+	if (origin) {
+		headers['Origin'] = origin
+	}
 	
 	const response = await fetch(targetUrl, {
 		method: req.method,
-		headers,
+		headers: withVondicProxyHeaders(headers) as Record<string, string>,
 		body: req.method !== 'GET' && req.method !== 'HEAD' ? await req.text() : undefined,
 	})
 

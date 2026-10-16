@@ -16,7 +16,9 @@ import (
 func setupTestRouter() *Router {
 	cfg := &config.Config{
 		Port:               5000,
-		CORSAllowedOrigins: []string{"http://localhost:3000", "http://127.0.0.1:3000"},
+		SecretKey:          "test-secret",
+		ProxySecret:        "test-secret",
+		CORSAllowedOrigins: []string{"http://localhost:3000", "http://127.0.0.1:3000", "https://vondic.ru"},
 	}
 
 	repo := &db.Repository{}
@@ -41,10 +43,26 @@ func TestHealthEndpoints(t *testing.T) {
 	}
 }
 
+func TestUnauthorizedExternalAccessBlocked(t *testing.T) {
+	rt := setupTestRouter()
+
+	// External request from unknown origin with no secret key
+	req := httptest.NewRequest(http.MethodGet, "/internal/voice-channels/active", nil)
+	req.Header.Set("Origin", "https://evil-site.com")
+	rec := httptest.NewRecorder()
+
+	rt.GetHandler().ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("Expected 403 Forbidden for unauthorized external request, got: %d", rec.Code)
+	}
+}
+
 func TestInternalVoiceChannelsActive(t *testing.T) {
 	rt := setupTestRouter()
 
 	req := httptest.NewRequest(http.MethodGet, "/internal/voice-channels/active", nil)
+	req.Header.Set("X-Vondic-Proxy-Secret", "test-secret")
 	rec := httptest.NewRecorder()
 
 	rt.GetHandler().ServeHTTP(rec, req)
@@ -67,6 +85,7 @@ func TestInternalCallsActive(t *testing.T) {
 	rt := setupTestRouter()
 
 	req := httptest.NewRequest(http.MethodGet, "/internal/calls/active", nil)
+	req.Header.Set("Origin", "https://vondic.ru")
 	rec := httptest.NewRecorder()
 
 	rt.GetHandler().ServeHTTP(rec, req)
@@ -98,6 +117,7 @@ func TestInternalEmitEndpoint(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodPost, "/internal/emit", bytes.NewReader(bodyBytes))
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Vondic-Proxy-Secret", "test-secret")
 	rec := httptest.NewRecorder()
 
 	rt.GetHandler().ServeHTTP(rec, req)

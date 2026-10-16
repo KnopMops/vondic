@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getWebrtcUrl } from '@/lib/server-urls'
+import { withVondicProxyHeaders } from '@/lib/proxy-headers'
 
 export async function POST(req: NextRequest) {
   try {
@@ -11,9 +12,9 @@ export async function POST(req: NextRequest) {
     const webrtcUrl = getWebrtcUrl()
     const response = await fetch(`${webrtcUrl}/set_socket_id`, {
       method: 'POST',
-      headers: {
+      headers: withVondicProxyHeaders({
         'Content-Type': 'application/json',
-      },
+      }),
       body: JSON.stringify({ user_id, socket_id }),
     })
     const text = await response.text()

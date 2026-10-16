@@ -38,10 +38,17 @@ async def list_webhooks(bot_id: str):
     return {"webhooks": webhooks}
 
 
+from app.core.ssrf import validate_url_ssrf
+
+
 @v2_webhooks_router.post("/{bot_id}/webhooks", status_code=status.HTTP_201_CREATED)
 async def create_webhook(bot_id: str, payload: WebhookCreateSchema):
-    if not payload.url.startswith("http"):
-        raise HTTPException(status_code=400, detail="url must start with http:// or https://")
+    safe, error_msg = validate_url_ssrf(payload.url)
+    if not safe:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid webhook URL (SSRF protection): {error_msg}",
+        )
 
     webhook_id = str(uuid.uuid4())[:12]
     r = _get_redis()

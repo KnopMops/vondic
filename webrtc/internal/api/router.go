@@ -2,9 +2,9 @@ package api
 
 import (
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
@@ -49,11 +49,90 @@ func (rt *Router) setupRoutes() {
 	rt.mux.Use(cors.Handler(cors.Options{
 		AllowedOrigins:   rt.cfg.CORSAllowedOrigins,
 		AllowedMethods:   []string{"GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"},
-		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type", "X-CSRF-Token", "Origin"},
+		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type", "X-CSRF-Token", "Origin", "X-Vondic-Proxy-Secret", "X-Vondic-Secret", "X-API-Key"},
 		ExposedHeaders:   []string{"Link"},
 		AllowCredentials: true,
 		MaxAge:           300,
 	}))
+
+	// 2b. Security Headers Middleware (CSP, X-Frame-Options, X-Content-Type-Options)
+	rt.mux.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			w.Header().Set("X-Frame-Options", "SAMEORIGIN")
+			w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
+			w.Header().Set("Content-Security-Policy", "default-src 'self' https://vondic.ru https://*.vondic.ru; connect-src 'self' https://vondic.ru https://*.vondic.ru wss://vondic.ru wss://*.vondic.ru; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob: data: https:;")
+			next.ServeHTTP(w, r)
+		})
+	})
+
+	// 2c. External Origin & Secret Key Protection Middleware
+	// Allows vondic.ru (frontend), internal proxies (with secret key), and bearer tokens.
+	rt.mux.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// Always permit public health / metrics endpoints and preflights
+			if r.Method == http.MethodOptions ||
+				r.URL.Path == "/" ||
+				r.URL.Path == "/health" ||
+				r.URL.Path == "/healthz" ||
+				r.URL.Path == "/metrics" {
+				next.ServeHTTP(w, r)
+				return
+			}
+
+			// Check Origin or Referer against allowed frontend domains
+			origin := r.Header.Get("Origin")
+			if origin == "" {
+				origin = r.Header.Get("Referer")
+			}
+
+			originAllowed := false
+			if origin != "" {
+				for _, allowed := range rt.cfg.CORSAllowedOrigins {
+					if strings.HasPrefix(origin, allowed) {
+						originAllowed = true
+						break
+					}
+				}
+			}
+
+			// Check secret key for internal/external server-to-server calls
+			secret := r.Header.Get("X-Vondic-Proxy-Secret")
+			if secret == "" {
+				secret = r.Header.Get("X-Vondic-Secret")
+			}
+			if secret == "" {
+				secret = r.Header.Get("X-API-Key")
+			}
+			if secret == "" {
+				secret = r.URL.Query().Get("secret_key")
+			}
+
+			secretValid := false
+			if secret != "" && (secret == rt.cfg.ProxySecret || secret == rt.cfg.SecretKey) {
+				secretValid = true
+			}
+
+			// Check Bearer authorization token
+			hasAuth := false
+			authHeader := r.Header.Get("Authorization")
+			if strings.HasPrefix(authHeader, "Bearer ") && len(authHeader) > 7 {
+				hasAuth = true
+			}
+			if r.URL.Query().Get("token") != "" || r.URL.Query().Get("access_token") != "" {
+				hasAuth = true
+			}
+
+			if originAllowed || secretValid || hasAuth {
+				next.ServeHTTP(w, r)
+				return
+			}
+
+			writeJSON(w, http.StatusForbidden, map[string]string{
+				"error": "Forbidden: external access to WebRTC service requires origin vondic.ru or valid secret key",
+			})
+		})
+	})
 
 	// 3. Socket.IO handler mounted on /socket.io/
 	rt.mux.Handle("/socket.io/*", rt.sm.IO.ServeHandler(nil))
@@ -358,7 +437,6 @@ func (rt *Router) handleInternalBroadcastMessage(w http.ResponseWriter, r *http.
 	groupID, _ := data["group_id"].(string)
 
 	if channelID != "" {
-		rt.sm.EmitToRoom(fmt.Sprintf("channel_%s", channelID), "receive_message", payload)
 		parts, _ := rt.repo.GetChannelParticipants(channelID)
 		if len(parts) == 0 {
 			if ownerID, err := rt.repo.GetChannelOwner(channelID); err == nil && ownerID != "" {
@@ -369,7 +447,6 @@ func (rt *Router) handleInternalBroadcastMessage(w http.ResponseWriter, r *http.
 			rt.sm.EmitToUser(pid, "receive_message", payload)
 		}
 	} else if groupID != "" {
-		rt.sm.EmitToRoom(fmt.Sprintf("group_%s", groupID), "receive_message", payload)
 		parts, _ := rt.repo.GetGroupMembers(groupID)
 		for _, pid := range parts {
 			rt.sm.EmitToUser(pid, "receive_message", payload)
@@ -401,8 +478,11 @@ func (rt *Router) handleInternalEmit(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if room != "" {
-		rt.sm.EmitToRoom(room, event, payload)
-		rt.sm.EmitToUser(room, event, payload)
+		if strings.HasPrefix(room, "voice_") || strings.HasPrefix(room, "group_") || strings.HasPrefix(room, "channel_") {
+			rt.sm.EmitToRoom(room, event, payload)
+		} else {
+			rt.sm.EmitToUser(room, event, payload)
+		}
 	} else {
 		rt.sm.IO.Emit(event, payload)
 	}

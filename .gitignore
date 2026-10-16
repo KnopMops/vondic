@@ -101,3 +101,5 @@ free-qwen-api/
 fcm-service-account.json
 
 .env.desktop
+
+*.tsbuildinfo

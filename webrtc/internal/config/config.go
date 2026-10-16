@@ -13,7 +13,9 @@ import (
 
 type Config struct {
 	SecretKey            string
+	ProxySecret          string
 	DatabaseURL          string
+	RedisURL             string
 	Host                 string
 	Port                 int
 	CORSAllowedOrigins   []string
@@ -47,6 +49,11 @@ func LoadConfig() (*Config, error) {
 		secretKey = "vondic-default-secret!"
 	}
 
+	proxySecret := os.Getenv("VONDIC_PROXY_SECRET")
+	if proxySecret == "" {
+		proxySecret = secretKey
+	}
+
 	msgEncKey := os.Getenv("MESSAGE_ENCRYPTION_KEY")
 	if msgEncKey == "" {
 		msgEncKey = "mPuUjRV-t-5eeaSrEFhVh4yZud-L7rv31SjYdXx9uIU="
@@ -64,11 +71,14 @@ func LoadConfig() (*Config, error) {
 
 	dbURL := buildDatabaseURL()
 	rabbitURL := buildRabbitMQURL()
+	redisURL := buildRedisURL()
 	allowedOrigins := buildAllowedOrigins()
 
 	return &Config{
 		SecretKey:            secretKey,
+		ProxySecret:          proxySecret,
 		DatabaseURL:          dbURL,
+		RedisURL:             redisURL,
 		Host:                 getEnv("HOST", "0.0.0.0"),
 		Port:                 port,
 		CORSAllowedOrigins:   allowedOrigins,
@@ -134,12 +144,32 @@ func buildRabbitMQURL() string {
 	return fmt.Sprintf("amqp://%s:%s@%s:%s/", user, pass, host, port)
 }
 
+func buildRedisURL() string {
+	if explicit := os.Getenv("REDIS_URL"); explicit != "" {
+		return explicit
+	}
+	host := os.Getenv("REDIS_HOST")
+	if host == "" {
+		host = "redis"
+	}
+	port := getEnv("REDIS_PORT", "6379")
+	db := getEnv("REDIS_DB", "0")
+	pass := os.Getenv("REDIS_PASSWORD")
+	if pass != "" {
+		return fmt.Sprintf("redis://:%s@%s:%s/%s", url.QueryEscape(pass), host, port, db)
+	}
+	return fmt.Sprintf("redis://%s:%s/%s", host, port, db)
+}
+
 func buildAllowedOrigins() []string {
 	defaults := []string{
 		"https://vondic.ru",
 		"https://webrtc.vondic.ru",
 		"https://www.vondic.ru",
 		"https://vondic.knopusmedia.ru",
+		"https://api.vondic.ru",
+		"https://in.api.vondic.ru",
+		"https://in.webrtc.vondic.ru",
 		"http://localhost:3000",
 		"http://127.0.0.1:3000",
 		"http://localhost:5000",
@@ -147,20 +177,23 @@ func buildAllowedOrigins() []string {
 		"http://127.0.0.1:1420",
 		"http://192.168.140.11",
 		"tauri://localhost",
-		"*",
 	}
 
 	raw := os.Getenv("CORS_ALLOWED_ORIGINS")
 	if raw != "" {
 		for _, o := range strings.Split(raw, ",") {
 			trimmed := strings.TrimSpace(o)
-			if trimmed != "" {
+			// Disallow wildcard origin for security
+			if trimmed != "" && trimmed != "*" {
 				defaults = append(defaults, trimmed)
 			}
 		}
 	}
 	if fUrl := os.Getenv("FRONTEND_URL"); fUrl != "" {
-		defaults = append(defaults, strings.TrimSpace(fUrl))
+		trimmed := strings.TrimSpace(fUrl)
+		if trimmed != "" && trimmed != "*" {
+			defaults = append(defaults, trimmed)
+		}
 	}
 
 	// deduplicate

@@ -76,6 +76,11 @@ app = FastAPI(
 # Configure CORS
 allowed_origins = [
     "https://vondic.ru",
+    "https://www.vondic.ru",
+    "https://api.vondic.ru",
+    "https://webrtc.vondic.ru",
+    "https://in.api.vondic.ru",
+    "https://in.webrtc.vondic.ru",
     "https://vondic.knopusmedia.ru",
     "http://localhost:3000",
     "http://127.0.0.1:3000",
@@ -91,10 +96,120 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD"],
+    allow_headers=[
+        "Accept",
+        "Authorization",
+        "Content-Type",
+        "Origin",
+        "X-CSRF-Token",
+        "X-Requested-With",
+        "X-Vondic-Proxy-Secret",
+        "X-Vondic-Secret",
+        "X-API-Key",
+        "X-Total-Count",
+    ],
     expose_headers=["X-Total-Count"],
 )
+
+
+@app.middleware("http")
+async def security_headers_middleware(request: Request, call_next):
+    """
+    Attaches modern HTTP Security Headers:
+    - Content-Security-Policy (CSP)
+    - X-Content-Type-Options: nosniff
+    - X-Frame-Options: SAMEORIGIN
+    - Referrer-Policy: strict-origin-when-cross-origin
+    - Permissions-Policy
+    """
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "SAMEORIGIN"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Permissions-Policy"] = "camera=(self), microphone=(self), display-capture=(self)"
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self' https://vondic.ru https://*.vondic.ru; "
+        "connect-src 'self' https://vondic.ru https://*.vondic.ru wss://vondic.ru wss://*.vondic.ru https://vondic.knopusmedia.ru; "
+        "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://smartcaptcha.yandexcloud.net; "
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+        "font-src 'self' data: https://fonts.gstatic.com; "
+        "img-src 'self' data: blob: https:; "
+        "media-src 'self' blob: data: https:; "
+        "frame-src https://smartcaptcha.yandexcloud.net; "
+        "object-src 'none'; base-uri 'self';"
+    )
+    return response
+
+
+PUBLIC_PATHS = (
+    "/healthz",
+    "/api/v1/healthz",
+    "/docs",
+    "/redoc",
+    "/openapi.json",
+    "/static/",
+    "/api/public/",
+    "/api/v1/auth/login",
+    "/api/v1/auth/register",
+    "/api/v1/auth/check-email",
+    "/api/v1/auth/check-username",
+    "/api/v1/auth/forgot-password",
+    "/api/v1/auth/reset-password",
+    "/api/v1/auth/verify-email",
+    "/api/v1/auth/yandex",
+    "/api/v1/auth/telegram",
+    "/api/v1/auth/passkey",
+    "/api/v1/app-downloads",
+    "/api/v1/payments/stripe/webhook",
+    "/api/v1/online-users",
+    "/api/online-users",
+)
+
+
+@app.middleware("http")
+async def csrf_and_secret_guard_middleware(request: Request, call_next):
+    """
+    Enforces CSRF protection for mutating requests and verifies Secret Key / Origin
+    for external access outside vondic.ru.
+    """
+    if request.method == "OPTIONS":
+        return await call_next(request)
+
+    path = request.url.path
+
+    # Check if this is an exempted public route
+    is_public = any(path == p or path.startswith(p) for p in PUBLIC_PATHS) or path == "/"
+
+    # Origin or Referer verification
+    origin = request.headers.get("origin") or request.headers.get("referer") or ""
+    origin_allowed = any(origin.startswith(allowed) for allowed in allowed_origins)
+
+    # Secret key verification (internal Next.js proxy, internal bots, or server-to-server)
+    proxy_secret = request.headers.get("x-vondic-proxy-secret") or request.headers.get("x-vondic-secret") or request.headers.get("x-api-key")
+    configured_secrets = {s for s in (settings.SECRET_KEY, settings.VONDIC_PROXY_SECRET) if s}
+    secret_valid = bool(proxy_secret and proxy_secret in configured_secrets)
+
+    # Authorization bearer token present
+    auth_header = request.headers.get("authorization", "")
+    has_bearer = auth_header.startswith("Bearer ") and len(auth_header) > 7
+
+    # CSRF defense: If state-changing request has Origin header from an untrusted external origin, reject
+    if request.method in ("POST", "PUT", "DELETE", "PATCH") and origin:
+        if not origin_allowed and not secret_valid:
+            return JSONResponse(
+                status_code=status.HTTP_403_FORBIDDEN,
+                content={"error": "CSRF verification failed: untrusted request origin"},
+            )
+
+    # Route protection: if not public and not from vondic.ru origin and no secret key and no auth token -> 403
+    if not is_public and not origin_allowed and not secret_valid and not has_bearer:
+        return JSONResponse(
+            status_code=status.HTTP_403_FORBIDDEN,
+            content={"error": "Forbidden: external direct access requires origin vondic.ru or valid secret key"},
+        )
+
+    return await call_next(request)
 
 
 @app.middleware("http")
