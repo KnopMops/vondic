@@ -365,21 +365,59 @@ async def register_device(request: Request, body: RegisterDeviceRequest) -> dict
 
 # ── Friends endpoints ─────────────────────────────────────────────
 
-@friends_router.get("")
-async def list_friends(request: Request) -> list[dict[str, Any]]:
-    auth = await authenticate_request(request)
+async def _get_user_friends(user: VondicUser) -> list[dict[str, Any]]:
     qs = Friendship.objects.select_related("requester", "addressee").filter(
-        Q(requester=auth.user) | Q(addressee=auth.user),
+        Q(requester=user) | Q(addressee=user),
         status="accepted",
     )
     friends = []
     async for fr in qs:
-        other = fr.addressee if str(fr.requester_id) == str(auth.user.id) else fr.requester
+        other = fr.addressee if str(fr.requester_id) == str(user.id) else fr.requester
         friends.append(_user_public_dict(other))
     return friends
 
 
+@friends_router.get("")
+async def list_friends(request: Request) -> list[dict[str, Any]]:
+    auth = await authenticate_request(request)
+    return await _get_user_friends(auth.user)
+
+
+@friends_router.get("/list")
+@friends_router.post("/list")
+async def list_friends_wrapped(request: Request) -> dict[str, Any]:
+    auth = await authenticate_request(request)
+    friends = await _get_user_friends(auth.user)
+    return {"friends": friends, "total": len(friends)}
+
+
+@friends_router.get("/requests")
+@friends_router.post("/requests")
+async def list_friend_requests(request: Request) -> dict[str, Any]:
+    auth = await authenticate_request(request)
+    incoming = []
+    async for fr in Friendship.objects.select_related("requester").filter(addressee=auth.user, status="pending"):
+        incoming.append({
+            "id": str(fr.id),
+            "requester_id": str(fr.requester_id),
+            "user": _user_public_dict(fr.requester),
+            "status": fr.status,
+            "created_at": fr.created_at.isoformat() if fr.created_at else None,
+        })
+    outgoing = []
+    async for fr in Friendship.objects.select_related("addressee").filter(requester=auth.user, status="pending"):
+        outgoing.append({
+            "id": str(fr.id),
+            "addressee_id": str(fr.addressee_id),
+            "user": _user_public_dict(fr.addressee),
+            "status": fr.status,
+            "created_at": fr.created_at.isoformat() if fr.created_at else None,
+        })
+    return {"incoming": incoming, "outgoing": outgoing, "requests": incoming}
+
+
 @friends_router.post("/request")
+@friends_router.post("/add")
 async def send_friend_request(request: Request, body: FriendRequestBody) -> dict[str, Any]:
     auth = await authenticate_request(request)
     if str(auth.user.id) == body.user_id:

@@ -15,6 +15,7 @@ from apps.core.auth import authenticate_request
 stickers_router = Router(prefix="/api/v1/stickers", tags=["Stickers"])
 playlists_router = Router(prefix="/api/v1/playlists", tags=["Playlists"])
 search_router = Router(prefix="/api/v1/search", tags=["Search"])
+storis_router = Router(prefix="/api/v1/storis", tags=["Stories"])
 
 
 class CreatePlaylistRequest(msgspec.Struct):
@@ -94,3 +95,49 @@ async def search_users(request: Request, q: str = "", limit: int = 20) -> dict[s
         async for u in VondicUser.objects.filter(username__icontains=query, is_blocked=0)[:limit]
     ]
     return {"users": users}
+
+
+@storis_router.get("/user")
+@storis_router.post("/user")
+async def get_my_storis(request: Request) -> dict[str, Any]:
+    auth = await authenticate_request(request)
+    items = auth.user.storis if isinstance(auth.user.storis, list) else []
+    return {"storis": items, "stories": items, "user_id": str(auth.user.id)}
+
+
+@storis_router.get("/user/{user_id}")
+@storis_router.post("/user/{user_id}")
+async def get_user_storis(request: Request, user_id: str) -> dict[str, Any]:
+    await authenticate_request(request)
+    user = await VondicUser.objects.filter(id=user_id).afirst()
+    if not user:
+        raise HTTPException(status_code=404, detail="Пользователь не найден")
+    items = user.storis if isinstance(user.storis, list) else []
+    return {"storis": items, "stories": items, "user_id": str(user.id)}
+
+
+@storis_router.get("/friends")
+@storis_router.post("/friends")
+@storis_router.get("/feed")
+@storis_router.post("/feed")
+async def get_friends_storis(request: Request) -> dict[str, Any]:
+    from apps.accounts.models import Friendship
+
+    auth = await authenticate_request(request)
+    qs = Friendship.objects.select_related("requester", "addressee").filter(
+        Q(requester=auth.user) | Q(addressee=auth.user),
+        status="accepted",
+    )
+    feed = []
+    async for fr in qs:
+        other = fr.addressee if str(fr.requester_id) == str(auth.user.id) else fr.requester
+        items = other.storis if isinstance(other.storis, list) else []
+        if items:
+            feed.append({
+                "user_id": str(other.id),
+                "username": other.username,
+                "avatar_url": other.avatar_url,
+                "storis": items,
+                "stories": items,
+            })
+    return {"storis": feed, "stories": feed, "friends": feed}

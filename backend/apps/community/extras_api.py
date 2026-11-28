@@ -69,6 +69,26 @@ async def create_community(request: Request, body: CreateCommunityRequest) -> di
     return {"id": str(c.id), "name": c.name, "invite_code": c.invite_code}
 
 
+@social_communities_router.get("/my")
+@social_communities_router.post("/my")
+async def my_social_communities(request: Request) -> dict[str, Any]:
+    auth = await authenticate_request(request)
+    items = [
+        {
+            "id": str(c.id),
+            "name": c.name,
+            "description": c.description,
+            "avatar_url": c.avatar_url,
+            "cover_url": c.cover_url,
+            "invite_code": c.invite_code,
+            "is_public": c.is_public,
+            "owner_id": str(c.owner_id),
+        }
+        async for c in SocialCommunity.objects.filter(owner=auth.user).order_by("-created_at")
+    ]
+    return {"communities": items}
+
+
 @social_communities_router.get("")
 async def list_social_communities(page: int = 1, per_page: int = 30) -> list[dict[str, Any]]:
     offset = (max(1, page) - 1) * max(1, min(per_page, 100))

@@ -15,7 +15,7 @@ from apps.community.extras_api import (
     social_communities_router,
 )
 from apps.content.api import comments_router, posts_router, videos_router
-from apps.content.extras_api import playlists_router, search_router, stickers_router
+from apps.content.extras_api import playlists_router, search_router, stickers_router, storis_router
 from apps.core.api import system_router
 from apps.media.api import files_router
 from apps.messaging.api import messages_router
@@ -52,6 +52,7 @@ for router in (
     stickers_router,
     playlists_router,
     search_router,
+    storis_router,
     files_router,
     # Community & Messaging
     channels_router,

@@ -38,6 +38,9 @@ class VondicUser(models.Model):
     api_key_hash = models.TextField(null=True, blank=True)
     api_key_sha256 = models.TextField(null=True, blank=True, unique=True, db_index=True)
     privacy_settings = SafeJSONField(default=dict, blank=True)
+    storis = SafeJSONField(default=list, blank=True)
+    gifts = SafeJSONField(default=list, blank=True)
+    pinned_chats = SafeJSONField(default=list, blank=True)
     created_at = models.DateTimeField(default=timezone.now)
     updated_at = models.DateTimeField(auto_now=True)
 

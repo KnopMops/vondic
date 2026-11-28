@@ -69,6 +69,73 @@ async def create_post(request: Request, body: CreatePostRequest) -> dict[str, An
     return _post_dict(post, viewer_id=str(auth.user.id))
 
 
+@posts_router.get("/{post_id}/comments")
+async def get_post_comments(post_id: str, page: int = 1, per_page: int = 50) -> dict[str, Any]:
+    offset = (max(1, page) - 1) * max(1, min(per_page, 100))
+    qs = Comment.objects.select_related("author").filter(post_id=post_id, deleted=False).order_by("created_at")[
+        offset : offset + per_page
+    ]
+    items = [
+        {
+            "id": str(c.id),
+            "content": c.content,
+            "posted_by": str(c.author_id),
+            "author_username": c.author.username if c.author else None,
+            "author_avatar": c.author.avatar_url if c.author else None,
+            "post_id": str(c.post_id),
+            "parent_id": str(c.parent_id) if c.parent_id else None,
+            "likes": c.likes,
+            "created_at": c.created_at.isoformat() if c.created_at else None,
+        }
+        async for c in qs
+    ]
+    return {"comments": items, "total": len(items)}
+
+
+class PostCommentBody(msgspec.Struct):
+    content: str
+    parent_id: Optional[str] = None
+
+
+@posts_router.post("/{post_id}/comments")
+async def create_post_comment(request: Request, post_id: str, body: PostCommentBody) -> dict[str, Any]:
+    auth = await authenticate_request(request)
+    if not body.content.strip():
+        raise HTTPException(status_code=400, detail="Комментарий не может быть пустым")
+    if not await Post.objects.filter(id=post_id, deleted=False).aexists():
+        raise HTTPException(status_code=404, detail="Пост не найден")
+    c = await Comment.objects.acreate(
+        author=auth.user,
+        post_id=post_id,
+        parent_id=body.parent_id,
+        content=body.content.strip(),
+    )
+    return {
+        "comment": {
+            "id": str(c.id),
+            "content": c.content,
+            "posted_by": str(c.author_id),
+            "author_username": auth.user.username,
+            "author_avatar": auth.user.avatar_url,
+            "post_id": str(c.post_id),
+            "parent_id": str(c.parent_id) if c.parent_id else None,
+            "likes": c.likes,
+            "created_at": c.created_at.isoformat() if c.created_at else None,
+        }
+    }
+
+
+@posts_router.post("/{post_id}/like")
+async def like_post(request: Request, post_id: str) -> dict[str, Any]:
+    await authenticate_request(request)
+    post = await Post.objects.filter(id=post_id, deleted=False).afirst()
+    if not post:
+        raise HTTPException(status_code=404, detail="Пост не найден")
+    post.likes = (post.likes or 0) + 1
+    await post.asave(update_fields=["likes"])
+    return {"id": str(post.id), "likes": post.likes, "liked": True}
+
+
 @posts_router.delete("/{post_id}")
 async def delete_post(request: Request, post_id: str) -> dict[str, bool]:
     auth = await authenticate_request(request)
