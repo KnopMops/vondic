@@ -73,6 +73,6 @@ for router in (
 ):
     api.include_router(router)
 
-# Django Admin и HTML-экран согласия OAuth 2.0 (/oauth/authorize)
-api.mount_django("/admin")
+# Django Admin монтируется автоматически самим django-bolt (/admin).
+# Дополнительно монтируем HTML-экран согласия OAuth 2.0 (/oauth/authorize).
 api.mount_django("/oauth/authorize")
