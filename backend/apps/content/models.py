@@ -9,12 +9,13 @@ from django.utils import timezone
 
 from apps.accounts.models import VondicUser
 from apps.core.crypto import EncryptedTextField
+from apps.core.fields import SafeJSONField
 
 
 class Post(models.Model):
     id = models.TextField(primary_key=True, default=lambda: str(uuid.uuid4()))
     content = EncryptedTextField(null=True, blank=True)
-    attachments = models.JSONField(null=True, blank=True)
+    attachments = SafeJSONField(null=True, blank=True)
     likes = models.IntegerField(default=0)
     created_at = models.DateTimeField(default=timezone.now)
     deleted_at = models.DateTimeField(null=True, blank=True)
@@ -129,7 +130,7 @@ class Playlist(models.Model):
     owner = models.ForeignKey(VondicUser, on_delete=models.CASCADE, db_column="owner_id", related_name="playlists")
     is_public = models.BooleanField(default=True)
     is_pinned = models.BooleanField(default=False)
-    tracks = models.JSONField(default=list)
+    tracks = SafeJSONField(default=list)
     created_at = models.DateTimeField(default=timezone.now)
     updated_at = models.DateTimeField(auto_now=True)
 

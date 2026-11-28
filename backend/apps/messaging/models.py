@@ -10,12 +10,13 @@ from django.utils import timezone
 from apps.accounts.models import VondicUser
 from apps.community.models import Channel, Group
 from apps.core.crypto import EncryptedTextField
+from apps.core.fields import SafeJSONField
 
 
 class Message(models.Model):
     id = models.TextField(primary_key=True, default=lambda: str(uuid.uuid4()))
     content = EncryptedTextField()
-    attachments = models.JSONField(null=True, blank=True)
+    attachments = SafeJSONField(null=True, blank=True)
     type = models.TextField(default="text")
     sender = models.ForeignKey(VondicUser, on_delete=models.CASCADE, db_column="sender_id", related_name="sent_messages")
     target = models.ForeignKey(
@@ -27,10 +28,10 @@ class Message(models.Model):
     )
     is_deleted = models.BooleanField(default=False)
     is_edited = models.BooleanField(default=False)
-    edit_history = models.JSONField(null=True, blank=True)
+    edit_history = SafeJSONField(null=True, blank=True)
     pinned_by = models.TextField(null=True, blank=True)
-    reactions = models.JSONField(null=True, blank=True)
-    read_by = models.JSONField(null=True, blank=True)
+    reactions = SafeJSONField(null=True, blank=True)
+    read_by = SafeJSONField(null=True, blank=True)
     reply_to_id = models.TextField(null=True, blank=True)
     forwarded_from_id = models.TextField(null=True, blank=True)
     thread_id = models.TextField(null=True, blank=True)
@@ -50,7 +51,7 @@ class Poll(models.Model):
     id = models.TextField(primary_key=True, default=lambda: str(uuid.uuid4()))
     message_id = models.TextField(null=True, blank=True)
     question = models.TextField()
-    options = models.JSONField(default=list)
+    options = SafeJSONField(default=list)
     is_anonymous = models.BooleanField(default=True)
     multiple_choice = models.BooleanField(default=False)
     expires_at = models.DateTimeField(null=True, blank=True)
@@ -109,7 +110,7 @@ class ScheduledMessage(models.Model):
     group_id = models.TextField(null=True, blank=True)
     content = models.TextField()
     type = models.TextField(default="text")
-    attachments = models.JSONField(null=True, blank=True)
+    attachments = SafeJSONField(null=True, blank=True)
     scheduled_at = models.DateTimeField()
     sent_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(default=timezone.now)

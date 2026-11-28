@@ -7,6 +7,8 @@ from django.conf import settings
 from django.db import models
 from django.utils import timezone
 
+from apps.core.fields import SafeJSONField
+
 
 class VondicUser(models.Model):
     """Основная таблица пользователей `users`."""
@@ -35,7 +37,7 @@ class VondicUser(models.Model):
     is_developer = models.IntegerField(default=0)
     api_key_hash = models.TextField(null=True, blank=True)
     api_key_sha256 = models.TextField(null=True, blank=True, unique=True, db_index=True)
-    privacy_settings = models.JSONField(default=dict, blank=True)
+    privacy_settings = SafeJSONField(default=dict, blank=True)
     created_at = models.DateTimeField(default=timezone.now)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -176,7 +178,7 @@ class AuditLog(models.Model):
     user_id = models.TextField()
     action = models.TextField()
     target_user_id = models.TextField(null=True, blank=True)
-    details = models.JSONField(null=True, blank=True)
+    details = SafeJSONField(null=True, blank=True)
     created_at = models.DateTimeField(default=timezone.now)
 
     class Meta:
@@ -193,7 +195,7 @@ class Passkey(models.Model):
     public_key = models.TextField()
     sign_count = models.IntegerField(default=0)
     device_name = models.TextField(null=True, blank=True)
-    transports = models.JSONField(null=True, blank=True)
+    transports = SafeJSONField(null=True, blank=True)
     created_at = models.DateTimeField(default=timezone.now)
     last_used_at = models.DateTimeField(null=True, blank=True)
 

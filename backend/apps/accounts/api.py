@@ -25,8 +25,10 @@ friends_router = Router(prefix="/api/v1/friends", tags=["Friends"])
 # ── Схемы (msgspec) ───────────────────────────────────────────────
 
 class LoginRequest(msgspec.Struct):
-    login: str  # username или email
     password: str
+    login: Optional[str] = None
+    username: Optional[str] = None
+    email: Optional[str] = None
     device_type: str = "web"
     device_name: Optional[str] = None
 
@@ -142,7 +144,9 @@ async def register(request: Request, body: RegisterRequest) -> dict[str, Any]:
 
 @auth_router.post("/login")
 async def login(request: Request, body: LoginRequest) -> dict[str, Any]:
-    ident = body.login.strip()
+    ident = (body.login or body.username or body.email or "").strip()
+    if not ident:
+        raise HTTPException(status_code=400, detail="Укажите логин или email")
     user = await VondicUser.objects.filter(Q(username__iexact=ident) | Q(email__iexact=ident)).afirst()
     if not user or not verify_password(body.password, user.password_hash):
         raise HTTPException(status_code=401, detail="Неверный логин или пароль")
@@ -210,6 +214,26 @@ async def logout(request: Request) -> dict[str, bool]:
         await cache.adelete(f"session:{token_sha}")
         await UserSession.objects.filter(access_token_sha256=token_sha).adelete()
     return {"logged_out": True}
+
+
+@auth_router.get("/yandex/login")
+@auth_router.post("/yandex/login")
+async def yandex_login(login_hint: Optional[str] = None, state: Optional[str] = None) -> dict[str, str]:
+    import os
+    from urllib.parse import urlencode
+
+    client_id = os.environ.get("YANDEX_CLIENT_ID")
+    redirect_uri = os.environ.get("YANDEX_REDIRECT_URI")
+    if not client_id:
+        raise HTTPException(status_code=500, detail="Yandex OAuth не настроен")
+    params: dict[str, str] = {"response_type": "code", "client_id": client_id}
+    if redirect_uri:
+        params["redirect_uri"] = redirect_uri
+    if login_hint:
+        params["login_hint"] = login_hint
+    if state:
+        params["state"] = state
+    return {"auth_url": f"https://oauth.yandex.ru/authorize?{urlencode(params)}"}
 
 
 @auth_router.get("/me")

@@ -5,12 +5,14 @@ from django.conf import settings
 from django.db import models
 from django.utils import timezone
 
+from apps.core.fields import SafeJSONField
+
 APP_DOWNLOADS_KEY = "app_downloads"
 
 
 class AppSetting(models.Model):
     key = models.TextField(primary_key=True)
-    value_json = models.JSONField(default=dict)
+    value_json = SafeJSONField(default=dict)
 
     class Meta:
         db_table = "app_settings"

@@ -23,6 +23,12 @@ async def get_app_downloads() -> dict[str, Any]:
     return setting.value_json if setting and isinstance(setting.value_json, dict) else {}
 
 
+@platform_router.get("/api/v1/support/notifications/updates")
+async def support_notifications_updates(request: Request) -> dict[str, Any]:
+    await authenticate_request(request)
+    return {"updates": [], "unread_count": 0}
+
+
 @platform_router.get("/api/v1/support/escalations")
 async def list_escalations(request: Request) -> list[dict[str, Any]]:
     auth = await authenticate_request(request)

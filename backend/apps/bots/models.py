@@ -7,6 +7,8 @@ from django.conf import settings
 from django.db import models
 from django.utils import timezone
 
+from apps.core.fields import SafeJSONField
+
 
 class Bot(models.Model):
     """Основная таблица ботов `bots`."""
@@ -45,7 +47,7 @@ class BotWebhook(models.Model):
     url = models.TextField()
     secret_token = models.TextField(blank=True, default="")
     max_connections = models.IntegerField(default=40)
-    allowed_updates = models.JSONField(default=list, blank=True)
+    allowed_updates = SafeJSONField(default=list, blank=True)
     last_error_date = models.IntegerField(null=True, blank=True)
     last_error_message = models.TextField(blank=True, default="")
     updated_at = models.DateTimeField(auto_now=True)
