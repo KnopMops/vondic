@@ -1,6 +1,8 @@
 'use client'
 
 import { useAppSelector } from '@/lib/hooks'
+import { getNotificationPrefs } from '@/lib/notifications/preferences'
+import { isPageInBackground, showSystemNotification } from '@/lib/notifications/system'
 import { useSocket } from '@/lib/SocketContext'
 import { useNotificationStore } from '@/lib/stores/notificationStore'
 import { useToast } from '@/lib/ToastContext'
@@ -21,6 +23,11 @@ export const NotificationBell: React.FC = () => {
 	const escSeenRef = React.useRef<Set<string>>(new Set())
 	const userCacheRef = React.useRef<Map<string, string>>(new Map())
 	const audioRef = React.useRef<HTMLAudioElement | null>(null)
+	// Один и тот же message/notification id может прийти дважды (комната группы + личный канал,
+	// сокет + опрос) — показываем один раз.
+	const seenRef = React.useRef<Set<string>>(new Set())
+	const userIdRef = React.useRef<string | undefined>(user?.id)
+	userIdRef.current = user?.id
 	const [open, setOpen] = useState(false)
 	const pathname = usePathname()
 
@@ -38,10 +45,28 @@ export const NotificationBell: React.FC = () => {
 		if (!socket) return
 		let active = true
 		const playNotificationSound = () => {
+			const prefs = getNotificationPrefs()
 			const audio = audioRef.current
-			if (!audio) return
+			if (!audio || !prefs.sounds) return
+			audio.volume = Math.min(1, Math.max(0, prefs.messageVolume / 100))
 			audio.currentTime = 0
 			audio.play().catch(() => {})
+		}
+
+		const firstTime = (key?: string | number | null) => {
+			if (key === undefined || key === null || key === '') return true
+			const k = String(key)
+			if (seenRef.current.has(k)) return false
+			seenRef.current.add(k)
+			if (seenRef.current.size > 500) {
+				seenRef.current = new Set(Array.from(seenRef.current).slice(-250))
+			}
+			return true
+		}
+
+		const notifySystem = (title: string, body: string, data: Record<string, unknown>, tag?: string) => {
+			if (!getNotificationPrefs().alerts || !isPageInBackground()) return
+			void showSystemNotification(title, body, data, tag)
 		}
 
 		const resolveUsername = async (userId?: string) => {
@@ -108,11 +133,13 @@ export const NotificationBell: React.FC = () => {
 		socket.on('disconnect', onDisconnect)
 
 		const onGeneric = (data: any) => {
+			if (!firstTime(data?.id !== undefined ? `n:${data.id}` : undefined)) return
 			const title = data?.title || 'Уведомление'
 			const message = data?.message || ''
 			const type = (data?.type || 'info') as any
 			playNotificationSound()
 			add({ title, message, type })
+			notifySystem(title, message, { ...(data?.data || {}), type }, data?.id ? `n:${data.id}` : undefined)
 			const toastType =
 				type === 'success' ||
 				type === 'error' ||
@@ -134,16 +161,25 @@ export const NotificationBell: React.FC = () => {
 		}
 		const onReceiveMessage = (data: any) => {
 			const senderId = data?.sender_id
-			if (isActiveDm(senderId)) return
+			if (!senderId || String(senderId) === String(userIdRef.current)) return
+			if (!firstTime(data?.id ? `m:${data.id}` : undefined)) return
+			const chatId = data?.group_id || data?.channel_id || senderId
+			if (isActiveDm(senderId) && !isPageInBackground()) return
+			const content = typeof data?.content === 'string' ? data.content : ''
+			const preview =
+				data?.type && data.type !== 'text'
+					? 'Вложение'
+					: content.length > 0 && content.length < 300 && !data?.is_encrypted
+						? content
+						: 'Новое сообщение'
 			resolveUsername(senderId).then(username => {
 				if (!active) return
 				playNotificationSound()
-				add({
-					title: 'Вам отправили сообщение',
-					message: username,
-					type: 'message',
-				})
-				showToast(`Вам отправили сообщение от ${username}`, 'info')
+				add({ title: username, message: preview, type: 'message' })
+				if (!isPageInBackground()) {
+					showToast(`${username}: ${preview}`, 'info')
+				}
+				notifySystem(username, preview, { sender_id: senderId, chat_id: chatId }, `chat:${chatId}`)
 			})
 		}
 		const onSupport = (data: any) => {
@@ -168,6 +204,12 @@ export const NotificationBell: React.FC = () => {
 			playNotificationSound()
 			add({ title: 'Входящий звонок', message: `${who}`, type: 'call' })
 			showToast('Входящий звонок', 'info')
+			if (getNotificationPrefs().incomingCall && isPageInBackground()) {
+				void showSystemNotification('Входящий звонок', String(who), {
+					type: 'incoming_call',
+					sender_id: data?.caller_user_id || data?.caller_id,
+				}, 'call_notification')
+			}
 		}
 		const onCallAccepted = (data: any) => {
 			const who = data?.username || data?.responder_name || ''
@@ -360,19 +402,27 @@ export const NotificationBell: React.FC = () => {
 				}
 				const list: any[] = Array.isArray(data)
 					? data
-					: data?.notifications || []
+					: data?.notifications || data?.updates || []
 				if (!Array.isArray(list) || list.length === 0) return
+				const prefs = getNotificationPrefs()
 				for (const item of list) {
+					// Уже показано через сокет (событие "notification") — не дублируем.
+					if (item?.id !== undefined && seenRef.current.has(`n:${item.id}`)) continue
+					if (item?.id !== undefined) seenRef.current.add(`n:${item.id}`)
 					const message = item?.message || ''
 					const title = item?.title || 'Уведомление'
 					const type = (item?.type || 'system') as any
 					if (!message && !title) continue
-					if (audioRef.current) {
+					if (audioRef.current && prefs.sounds) {
+						audioRef.current.volume = Math.min(1, Math.max(0, prefs.messageVolume / 100))
 						audioRef.current.currentTime = 0
 						audioRef.current.play().catch(() => {})
 					}
 					add({ title, message, type })
-					showToast(message || title, type === 'blog' ? 'info' : 'info')
+					showToast(message || title, 'info')
+					if (prefs.alerts && isPageInBackground()) {
+						void showSystemNotification(title, message, { type }, `n:${item?.id ?? title}`)
+					}
 				}
 			} catch {}
 		}

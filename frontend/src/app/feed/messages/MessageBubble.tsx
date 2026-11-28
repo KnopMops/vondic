@@ -86,6 +86,7 @@ interface Message {
 	bot_poll?: any
 	bot_dice?: any
 	bot_caption?: string
+	bot_message_id?: string
 }
 
 const getBubbleRadius = (
@@ -1267,7 +1268,7 @@ const MessageBubble = memo(
 																'Content-Type': 'application/json',
 															},
 															body: JSON.stringify({
-																message_id: msg.id,
+																message_id: msg.bot_message_id || msg.id,
 																data: btn.callback_data,
 																user_id: user?.id || 'unknown',
 															}),

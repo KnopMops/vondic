@@ -21,7 +21,6 @@ flasgger
 flask-socketio
 eventlet
 cryptography
-stripe
 pytz
 psycopg2-binary
 asyncpg

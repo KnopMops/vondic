@@ -27,6 +27,7 @@ type UserSession struct {
 	DeviceType         string     `gorm:"column:device_type"`
 	AccessTokenLookup  string     `gorm:"column:access_token_lookup;uniqueIndex"`
 	AccessTokenHash    string     `gorm:"column:access_token_hash"`
+	AccessTokenSha256  *string    `gorm:"column:access_token_sha256"`
 	RefreshTokenLookup string     `gorm:"column:refresh_token_lookup"`
 	RefreshTokenHash   string     `gorm:"column:refresh_token_hash"`
 	CreatedAt          *time.Time `gorm:"column:created_at"`
@@ -136,4 +137,3 @@ type OAuthAccessToken struct {
 func (OAuthAccessToken) TableName() string {
 	return "oauth_access_tokens"
 }
-

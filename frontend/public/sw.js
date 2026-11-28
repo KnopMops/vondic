@@ -1,6 +1,6 @@
 /* Vondic PWA Service Worker — Web Push Notifications & iOS Standalone Support */
 
-const CACHE_NAME = 'vondic-pwa-v2';
+const CACHE_NAME = 'vondic-pwa-v3';
 const STATIC_ASSETS = [
   '/',
   '/manifest.webmanifest',
@@ -74,8 +74,12 @@ self.addEventListener('notificationclick', function (event) {
     return;
   }
 
-  if (data.type === 'incoming_call' || data.call_id) {
-    url = `/feed/messages?call=${data.call_id || ''}`;
+  if (data.url && typeof data.url === 'string' && data.url.startsWith('/')) {
+    url = data.url;
+  } else if (data.type === 'incoming_call' || data.call_id) {
+    url = data.sender_id
+      ? `/feed/messages?chat=${data.sender_id}`
+      : `/feed/messages?call=${data.call_id || ''}`;
   } else if (data.type === 'friend_request') {
     url = '/feed/friends';
   } else if (data.type === 'support_reply') {

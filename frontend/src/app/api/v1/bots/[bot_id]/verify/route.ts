@@ -3,9 +3,9 @@ import { getBackendUrl } from '@/lib/server-urls'
 
 export async function POST(
 	req: NextRequest,
-	{ params }: { params: { bot_id: string } },
+	{ params }: { params: Promise<{ bot_id: string }> },
 ) {
-	const { bot_id } = params
+	const { bot_id } = await params
 	const authHeader = req.headers.get('Authorization') || ''
 	const body = await req.json()
 	const backendUrl = getBackendUrl()

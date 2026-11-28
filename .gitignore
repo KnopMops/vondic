@@ -13,6 +13,13 @@ __pycache__/
 *.pyzwzwz
 
 *.db
+*.sqlite3
+anstasia-dancefit/
+.gradle/
+.cxx/
+.kotlin/
+**/gradle/wrapper/dists/
+**/gradle/wrapper/*.zip
 
 uv.lock
 

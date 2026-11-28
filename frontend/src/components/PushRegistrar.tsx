@@ -1,10 +1,11 @@
 'use client'
 
 import { useAuth } from '@/lib/AuthContext'
+import { NOTIFICATION_PERMISSION_GRANTED_EVENT } from '@/lib/notifications/system'
 import { useEffect, useRef } from 'react'
 
 const DEFAULT_VAPID_PUBLIC_KEY =
-	'BIe-Z2GMAZp05xBkGysdmolFc7jczvXIQJcGDVfkWkyY-P1XJnJoTcyOzW00-z6AvlleA7wxFXa8B-f_RHI5pBk'
+	'BAmhcX97U3R05k8B_SHL_iEzXw0wzB6ZZ11ARDDCaxt3bh7A1JhNBNAbK_9v2gQgnMS5RP_ckAB0xpSz51zLavo'
 
 const VAPID_PUBLIC_KEY =
 	process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || DEFAULT_VAPID_PUBLIC_KEY
@@ -79,7 +80,6 @@ export default function PushRegistrar() {
 							endpoint: sub.endpoint,
 							keys: sub.keys,
 						},
-						user_id: user.id,
 						platform: isIOS ? 'ios_pwa' : 'web_pwa',
 					}),
 				})
@@ -99,7 +99,11 @@ export default function PushRegistrar() {
 		}
 
 		window.addEventListener('focus', handleFocus)
-		return () => window.removeEventListener('focus', handleFocus)
+		window.addEventListener(NOTIFICATION_PERMISSION_GRANTED_EVENT, handleFocus)
+		return () => {
+			window.removeEventListener('focus', handleFocus)
+			window.removeEventListener(NOTIFICATION_PERMISSION_GRANTED_EVENT, handleFocus)
+		}
 	}, [user?.id])
 
 	return null

@@ -123,6 +123,20 @@ func (rt *Router) setupRoutes() {
 				hasAuth = true
 			}
 
+			// Внутренние эндпоинты (рассылка событий всем пользователям, статусы звонков) —
+			// только для бэкенда с секретом. Origin подделывается curl'ом, а hasAuth
+			// проверяет лишь наличие заголовка, поэтому здесь они не принимаются.
+			if strings.HasPrefix(r.URL.Path, "/internal/") {
+				if secretValid {
+					next.ServeHTTP(w, r)
+					return
+				}
+				writeJSON(w, http.StatusForbidden, map[string]string{
+					"error": "Forbidden: internal endpoint requires X-Vondic-Proxy-Secret",
+				})
+				return
+			}
+
 			if originAllowed || secretValid || hasAuth {
 				next.ServeHTTP(w, r)
 				return

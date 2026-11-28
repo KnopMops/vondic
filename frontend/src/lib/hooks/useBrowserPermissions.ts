@@ -1,5 +1,6 @@
 'use client'
 
+import { requestNotificationPermission } from '@/lib/notifications/system'
 import { useState, useEffect, useCallback } from 'react'
 
 export type PermissionKind = 'camera' | 'microphone' | 'notifications'
@@ -76,7 +77,7 @@ export function useBrowserPermissions() {
 
 	const requestNotifications = useCallback(async (): Promise<boolean> => {
 		try {
-			const result = await Notification.requestPermission()
+			const result = await requestNotificationPermission()
 			const granted = result === 'granted'
 			setPermissions(p => ({ ...p, notifications: granted ? 'granted' : 'denied' }))
 			return granted

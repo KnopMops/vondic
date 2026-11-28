@@ -4,6 +4,7 @@ import { getAttachmentUrl } from '@/lib/utils'
 import { FiHelpCircle as HelpCircle } from 'react-icons/fi'
 import { LuSettings2 as Settings2 } from 'react-icons/lu'
 import React, { useEffect, useRef, useState } from 'react'
+import { getNotificationPrefs } from '../../lib/notifications/preferences'
 import { CallState } from '../../lib/services/WebRTCService'
 import { LuUser as User, LuUsers as Users } from 'react-icons/lu'
 
@@ -137,8 +138,10 @@ const IncomingCallModal: React.FC<IncomingCallModalProps> = ({
 				ringtoneRef.current = el
 			}
 			const el = ringtoneRef.current!
+			const prefs = getNotificationPrefs()
+			el.volume = Math.min(1, Math.max(0, prefs.ringtoneVolume / 100))
 			el.currentTime = 0
-			el.play().catch(() => {})
+			if (prefs.incomingCall) el.play().catch(() => {})
 		} else {
 			const el = ringtoneRef.current
 			if (el) {

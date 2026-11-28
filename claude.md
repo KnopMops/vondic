@@ -79,12 +79,27 @@ vondic/
 │
 ├── backend/                      # FastAPI бэкенд
 │   ├── app/
-│   │   ├── api/                  # Маршруты API (v1, v2, webhooks, auth, admin)
-│   │   ├── core/                 # Конфиг, токены, ssrf.py (SSRF-фильтр подсетей)
-│   │   ├── models/               # SQLAlchemy/Pydantic модели (user_session.py с TTL 30 дней)
-│   │   ├── services/             # Бизнес-логика (auth_service.py с кэшированием в Redis)
-│   │   └── main.py               # Точка входа, CORS, CSP и CSRF Origin guards
+│   │   ├── main.py               # Только сборка приложения: CORS, middleware, ошибки, роутеры
+│   │   ├── api/
+│   │   │   ├── router.py         # ЕДИНСТВЕННОЕ место подключения всех роутеров
+│   │   │   ├── system.py         # /healthz, online-users
+│   │   │   ├── v1/               # Сервисный API по доменам: account, messaging, community,
+│   │   │   │                     #   content, media, bots, platform (сессия ИЛИ API-ключ)
+│   │   │   ├── public/           # /api/public/v1|v2 — API-ключ / токен бота (deps.py)
+│   │   │   │   ├── shared/       # users, posts, comments, messages, mail (обе версии)
+│   │   │   │   ├── v1/           # account, bots (Bot API)
+│   │   │   │   └── v2/           # chat, calls, marketplace, webhooks
+│   │   │   └── oauth/            # OAuth 2.0 (/oauth/* и /api/v1/oauth/*)
+│   │   ├── middleware/           # aliases (/api/v2 → /api/v1), security (CSP, CSRF)
+│   │   ├── core/                 # config, database, deps, crypto, ssrf, exceptions, error_handlers
+│   │   ├── bootstrap/            # DDL при старте и догрузка колонок
+│   │   ├── models/               # SQLAlchemy модели
+│   │   ├── services/             # Бизнес-логика по доменам: auth, users, messaging, community,
+│   │   │                         #   content, bots, mail, notifications, storage, platform
+│   │   └── utils/
 │   ├── alembic/                  # Миграции базы данных PostgreSQL
+│   ├── workers/                  # notification / game_scan / video_check воркеры
+│   ├── scripts/                  # Разовые скрипты (seed, force_setup, generate_docs)
 │   └── test_suite.py             # Тестовый набор для валидации эндпоинтов и защиты от 500
 │
 ├── webrtc/                       # Высокопроизводительный WebRTC/сигналинг на Go
@@ -112,26 +127,36 @@ vondic/
 1. **Безопасность (SSRF, CSP, CSRF, CORS)**:
    * **SSRF**: Любые сетевые запросы бэкенда по внешним адресам (регистрация вебхуков, парсинг ссылок) ОБЯЗАНЫ валидироваться через `validate_url_ssrf` в [backend/app/core/ssrf.py](file:///e:/Projects/vondic/backend/app/core/ssrf.py). Доступ к `127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.169.254` и именам контейнеров строго заблокирован.
    * **CORS**: Запрещено использовать wildcard `*` в продакшн-конфигурациях. Разрешён только доверенный домен `vondic.ru` (и локальные порты при разработке).
-   * **CSRF**: Все мутирующие запросы (POST, PUT, DELETE, PATCH) проверяются на соответствие доверенному Origin. Недоверенные источники блокируются с кодом `403 Forbidden`.
+   * **CSRF**: Мутирующие запросы (POST, PUT, DELETE, PATCH), авторизованные cookie, проверяются на доверенный Origin; недоверенные блокируются `403 Forbidden`. Запросы с `Authorization` / `X-API-Key` / `X-Bot-Token` браузер сам не подставляет — их Origin не проверяется.
+   * **API-ключ и OAuth**: `get_current_user` принимает сессию, API-ключ (`X-API-Key` или `Bearer <key>`) и OAuth-токен (`vdc_at_…`). Ключу и OAuth запрещено управление аккаунтом (`/api/v1/auth/*` кроме `/me`, платежи, удаление, перевыпуск ключа) — список в `app/core/deps.py`.
+   * **CSP vs SSRF**: SSRF-фильтр защищает сервер от запросов во внутреннюю сеть, CSP защищает браузер от XSS — нужны оба. CSP сайта задаёт Next.js, CSP API — `app/middleware/security.py`, angie CSP для vondic.ru не выставляет.
    * **Изоляция WebRTC**: WebRTC-сервер закрыт от прямого публичного обращения извне. Доступ разрешён только при запросе с `vondic.ru`, либо через Next.js proxy route с заголовком `X-Vondic-Proxy-Secret`, либо при наличии Bearer-токена.
 
 2. **Единая авторизация и сессии в Redis (30 дней)**:
-   * Сессия создаётся один раз при авторизации и кэшируется в Redis по ключам `session:{token}` со сроком жизни 30 дней (`SESSION_TTL_SECONDS = 2592000`).
+   * Сессия создаётся один раз при авторизации и кэшируется в Redis по ключу `session:{sha256(token)}` (SHA-256 полного токена, не lookup-часть) со сроком жизни 30 дней (`SESSION_TTL_SECONDS = 2592000`).
+   * Одна строка `user_sessions` = одно устройство; лимита устройств нет. Refresh ротирует токены внутри той же сессии. Завершение сессии (настройки → «Устройства») удаляет строку и ключ Redis — токен сразу перестаёт работать и в FastAPI, и в Go.
    * И FastAPI, и Go WebRTC читают сессию из Redis за `<1мс`. Запрещено выполнять повторный дорогостоящий Argon2id хеш или нагружать PostgreSQL при каждом запросе/сокете.
    * При выходе из аккаунта (logout) сессия немедленно удаляется из Redis.
 
-3. **Отсутствие 500-х ошибок**:
+3. **Уведомления и push**:
+   * Уведомление пользователю — только через `NotificationService.notify()` (`backend/app/services/notifications/`): запись в `notifications` + событие `notification` в сокет + push в `push_queue`, если пользователь офлайн.
+   * `push_queue` разбирает `backend/workers/notification_worker.py` → FCM (таблица `devices`) и Web Push (таблица `push_subscriptions`). Go кладёт туда же новые сообщения и звонки офлайн-пользователям.
+   * Web Push: `VAPID_PRIVATE_KEY` в `backend/.env.backend` и `NEXT_PUBLIC_VAPID_PUBLIC_KEY` во `frontend/.env` — ОДНА пара ключей.
+   * Вызовы Go `/internal/*` из бэкенда — только через `app/services/notifications/realtime.py` (подписывает `X-Vondic-Proxy-Secret`, без него Go отвечает 403).
+   * Пока вкладка открыта, push не приходит — системное уведомление показывает `NotificationBell` (настройки — `lib/notifications/preferences.ts`).
+
+4. **Отсутствие 500-х ошибок**:
    * Ошибки валидации пользовательского ввода должны возвращать `400 Bad Request` или `422 Unprocessable Entity` с понятным описанием на русском языке.
    * Ошибки авторизации и прав доступа должны возвращать `401 Unauthorized` или `403 Forbidden`.
    * Несуществующие ресурсы отдают чистый JSON `404 Not Found`.
    * Любые исключения в Go перехватываются `middleware.Recoverer` и логируются; падения процесса недопустимы.
 
-4. **Next.js 16: Proxy вместо Middleware**:
+5. **Next.js 16: Proxy вместо Middleware**:
    * В Next.js 16 используется файл [frontend/src/proxy.ts](file:///e:/Projects/vondic/frontend/src/proxy.ts). Создавать `src/middleware.ts` нельзя — одновременное наличие обоих файлов вызывает ошибку сборки Turbopack.
    * CSP-заголовки прописываются централизованно в `src/proxy.ts` и `next.config.ts`.
 
-5. **Модульность фронтенда**:
+6. **Модульность фронтенда**:
    * Не писать прямые инлайн `fetch('/api/...')` внутри UI-компонентов. Все запросы выносятся в типизированные модули в [frontend/src/lib/api/](file:///e:/Projects/vondic/frontend/src/lib/api/) (`auth.service.ts`, `chat.service.ts`, `channels.service.ts` и т.д.) через `apiClient`, автоматически инжектирующий заголовки и обрабатывающий ошибки.
 
-6. **Чистота репозитория**:
+7. **Чистота репозитория**:
    * Запрещено коммитить каталоги `.venv`, `node_modules`, `.next`, `__pycache__`, `.pytest_cache`, `*.tsbuildinfo`, временные патч-скрипты, файлы баз данных (`*.db`, `*.rdb`) и секреты (`.env`, `*.key`, `*.crt`).

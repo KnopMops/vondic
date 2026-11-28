@@ -42,9 +42,6 @@ export default function ShopPage() {
 	const [userSearchLoading, setUserSearchLoading] = useState(false)
 	const [giftComment, setGiftComment] = useState('')
 	const [showHowToModal, setShowHowToModal] = useState(false)
-	const [topupAmount, setTopupAmount] = useState('50')
-	const [topupLoading, setTopupLoading] = useState(false)
-	const [topupError, setTopupError] = useState<string | null>(null)
 	const [premiumGiftOpen, setPremiumGiftOpen] = useState(false)
 	const [premiumRecipientId, setPremiumRecipientId] = useState<string | null>(null)
 	const [premiumSearch, setPremiumSearch] = useState('')
@@ -447,47 +444,6 @@ export default function ShopPage() {
 			setPremiumNote(e.message || 'Ошибка')
 		} finally {
 			setPremiumLoading(false)
-		}
-	}
-
-	const handleTopup = async () => {
-		const amount = parseInt(topupAmount, 10)
-		if (!amount || amount < 50 || amount > 50000) {
-			setTopupError('Сумма должна быть от 50 до 50 000 ₽')
-			return
-		}
-		setTopupLoading(true)
-		setTopupError(null)
-		try {
-			const meRes = await fetch('/api/auth/me', { method: 'GET' })
-			if (!meRes.ok) throw new Error('Требуется авторизация')
-			const meData = await meRes.json()
-			const token = meData?.user?.access_token || meData?.access_token
-			if (!token) throw new Error('Требуется авторизация')
-			const res = await fetch('/api/v1/payments/create-topup-session', {
-				method: 'POST',
-				headers: {
-					'Content-Type': 'application/json',
-					Authorization: `Bearer ${token}`,
-				},
-				body: JSON.stringify({
-					buyer_id: user?.id,
-					amount,
-				}),
-			})
-			const data = await res.json().catch(() => ({}))
-			if (!res.ok) {
-				throw new Error(data.error || data.message || 'Не удалось создать сессию оплаты')
-			}
-			if (data.url) {
-				window.location.href = data.url
-			} else {
-				setTopupError('Сессия оплаты создана, но URL не получен')
-			}
-		} catch (e: any) {
-			setTopupError(e.message || 'Ошибка')
-		} finally {
-			setTopupLoading(false)
 		}
 	}
 

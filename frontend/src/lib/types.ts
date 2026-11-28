@@ -148,4 +148,20 @@ export interface Message {
 	disappear_at?: string | null
 	is_encproxy?: boolean
 	extra?: any
+	/** Исходный message_id сообщения бота (для editMessage*/deleteMessage/callback) */
+	bot_message_id?: string
+	game?: any
+	bot_photo?: any
+	bot_video?: any
+	bot_document?: any
+	bot_audio?: any
+	bot_voice?: any
+	bot_video_note?: any
+	bot_sticker?: any
+	bot_location?: any
+	bot_venue?: any
+	bot_contact?: any
+	bot_poll?: any
+	bot_dice?: any
+	bot_caption?: string
 }

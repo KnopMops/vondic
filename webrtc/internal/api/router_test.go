@@ -58,6 +58,28 @@ func TestUnauthorizedExternalAccessBlocked(t *testing.T) {
 	}
 }
 
+func TestInternalRequiresSecret(t *testing.T) {
+	rt := setupTestRouter()
+
+	// Origin подделывается, а Bearer проверяется лишь на наличие — для /internal/* не годятся.
+	cases := []map[string]string{
+		{"Origin": "https://vondic.ru"},
+		{"Authorization": "Bearer anything"},
+		{"X-Vondic-Proxy-Secret": "wrong-secret"},
+	}
+	for _, headers := range cases {
+		req := httptest.NewRequest(http.MethodPost, "/internal/emit", bytes.NewReader([]byte(`{"event":"x"}`)))
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		rec := httptest.NewRecorder()
+		rt.GetHandler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("Expected 403 for /internal/emit with %v, got: %d", headers, rec.Code)
+		}
+	}
+}
+
 func TestInternalVoiceChannelsActive(t *testing.T) {
 	rt := setupTestRouter()
 
@@ -85,7 +107,7 @@ func TestInternalCallsActive(t *testing.T) {
 	rt := setupTestRouter()
 
 	req := httptest.NewRequest(http.MethodGet, "/internal/calls/active", nil)
-	req.Header.Set("Origin", "https://vondic.ru")
+	req.Header.Set("X-Vondic-Proxy-Secret", "test-secret")
 	rec := httptest.NewRecorder()
 
 	rt.GetHandler().ServeHTTP(rec, req)

@@ -31,7 +31,7 @@ type Repository struct {
 	crypto      *crypto.CryptoService
 	redis       *RedisClient
 	secret      []byte
-	authCache   sync.Map // token -> authCacheItem
+	authCache   sync.Map // sha256(token) -> authCacheItem
 	statusCache sync.Map // userID -> statusCacheItem
 }
 
@@ -47,43 +47,47 @@ func (r *Repository) SetRedisClient(rc *RedisClient) {
 	r.redis = rc
 }
 
-// AuthenticateToken verifies JWT, session token, user direct token, or OAuth token in DB and returns the User.
-// Uses Redis 30-day session cache and an in-memory TTL cache to eliminate repeated DB and CPU-heavy Argon2id operations on every request.
+// authMemoryTTL — сколько токен живёт в памяти процесса без обращения к Redis.
+// Короткий, чтобы завершённая в настройках сессия переставала работать почти сразу.
+const authMemoryTTL = 30 * time.Second
+
+const sessionRedisTTL = 30 * 24 * time.Hour
+
+// AuthenticateToken проверяет токен сессии устройства (общая схема с FastAPI), legacy-токен из
+// таблицы users, OAuth-токен или JWT и возвращает пользователя.
+// Порядок: память процесса → Redis `session:{sha256(token)}` → PostgreSQL.
 func (r *Repository) AuthenticateToken(token string) (*User, error) {
 	if token == "" {
 		return nil, errors.New("empty token")
 	}
+	fingerprint := crypto.HashToken(token)
 
-	// 0. Check in-memory auth cache (sub-millisecond return)
-	if cached, ok := r.authCache.Load(token); ok {
+	// 0. In-memory cache.
+	if cached, ok := r.authCache.Load(fingerprint); ok {
 		item := cached.(authCacheItem)
 		if time.Now().Before(item.expiresAt) {
 			return item.user, nil
 		}
-		r.authCache.Delete(token)
+		r.authCache.Delete(fingerprint)
 	}
 
-	// 0b. Check shared 30-day Redis session cache (created by backend on login)
+	// 0b. Общий кэш сессий в Redis (пишет FastAPI при входе). Ключ — SHA-256 полного токена,
+	// поэтому знание только lookup-части токена ничего не даёт.
 	if r.redis != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-
-		lookupKey := crypto.TokenLookupKey(token)
-		if u, err := r.redis.GetUserSession(ctx, token); err == nil && u != nil {
-			r.cacheUser(token, u)
+		if u, err := r.redis.GetUserSession(ctx, fingerprint); err == nil && u != nil {
+			r.rememberUser(fingerprint, u)
 			return u, nil
-		}
-		if lookupKey != "" {
-			if u, err := r.redis.GetUserSession(ctx, lookupKey); err == nil && u != nil {
-				r.cacheUser(token, u)
-				return u, nil
-			}
 		}
 	}
 
-	// 1. Try parsing as JWT
+	// 1. JWT (только HMAC с нашим секретом).
 	claims := jwt.MapClaims{}
 	parsedToken, err := jwt.ParseWithClaims(token, claims, func(t *jwt.Token) (interface{}, error) {
+		if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
+			return nil, errors.New("unexpected signing method")
+		}
 		return r.secret, nil
 	})
 	if err == nil && parsedToken.Valid {
@@ -96,70 +100,71 @@ func (r *Repository) AuthenticateToken(token string) (*User, error) {
 		if uid != "" {
 			var user User
 			if err := r.db.Where("id = ?", uid).First(&user).Error; err == nil {
-				r.cacheUser(token, &user)
+				r.rememberUser(fingerprint, &user)
 				return &user, nil
 			}
 		}
 	}
 
-	// 2. Try looking up in user_sessions via lookup key (prefix before '.')
-	lookupKey := crypto.TokenLookupKey(token)
+	// 2. Сессия устройства в user_sessions.
 	var session UserSession
-	if err := r.db.Where("access_token_lookup = ?", lookupKey).First(&session).Error; err == nil {
-		if session.ExpiresAt == nil || session.ExpiresAt.After(time.Now()) {
-			if session.AccessTokenHash != "" && strings.HasPrefix(session.AccessTokenHash, "$argon2id$") {
-				if crypto.VerifyArgon2id(token, session.AccessTokenHash) {
-					var user User
-					if err := r.db.Where("id = ?", session.UserID).First(&user).Error; err == nil {
-						r.cacheUser(token, &user)
-						return &user, nil
-					}
-				}
-			} else {
-				var user User
-				if err := r.db.Where("id = ?", session.UserID).First(&user).Error; err == nil {
-					r.cacheUser(token, &user)
-					return &user, nil
+	found := r.db.Where("access_token_sha256 = ?", fingerprint).Limit(1).Find(&session).Error == nil && session.ID != ""
+	if !found {
+		// Сессии, созданные до появления access_token_sha256: lookup + обязательная проверка Argon2id.
+		lookupKey := crypto.TokenLookupKey(token)
+		if lookupKey != "" && lookupKey != token {
+			var cand UserSession
+			if err := r.db.Where("access_token_lookup = ?", lookupKey).Limit(1).Find(&cand).Error; err == nil && cand.ID != "" {
+				if strings.HasPrefix(cand.AccessTokenHash, "$argon2id$") && crypto.VerifyArgon2id(token, cand.AccessTokenHash) {
+					session = cand
+					found = true
 				}
 			}
 		}
 	}
-
-	// 2b. Legacy SHA256 lookup fallback
-	legacyKey := crypto.LegacySha256LookupKey(token)
-	if legacyKey != lookupKey {
-		if err := r.db.Where("access_token_lookup = ?", legacyKey).First(&session).Error; err == nil {
-			if session.ExpiresAt == nil || session.ExpiresAt.After(time.Now()) {
-				var user User
-				if err := r.db.Where("id = ?", session.UserID).First(&user).Error; err == nil {
-					r.cacheUser(token, &user)
-					return &user, nil
-				}
+	if found {
+		if session.ExpiresAt != nil && !session.ExpiresAt.After(time.Now()) {
+			return nil, errors.New("invalid or expired token")
+		}
+		var user User
+		if err := r.db.Where("id = ?", session.UserID).First(&user).Error; err != nil {
+			return nil, errors.New("invalid or expired token")
+		}
+		ttl := sessionRedisTTL
+		if session.ExpiresAt != nil {
+			if remaining := time.Until(*session.ExpiresAt); remaining < ttl {
+				ttl = remaining
 			}
+		}
+		r.cacheUser(fingerprint, &user, session.ID, ttl)
+		return &user, nil
+	}
+
+	// 3. Legacy: токен в самой таблице users. Принимаем только при точном совпадении
+	// (Argon2id-хэш, SHA-256 или исходное значение) — никаких совпадений по id или lookup.
+	var legacy User
+	if err := r.db.Where("access_token = ? OR access_token = ? OR access_token_lookup = ?", token, fingerprint, crypto.TokenLookupKey(token)).Limit(1).Find(&legacy).Error; err == nil && legacy.ID != "" && legacy.AccessToken != nil {
+		stored := *legacy.AccessToken
+		ok := false
+		switch {
+		case strings.HasPrefix(stored, "$argon2id$"):
+			ok = crypto.VerifyArgon2id(token, stored)
+		case stored == fingerprint || stored == token:
+			ok = true
+		}
+		if ok {
+			r.rememberUser(fingerprint, &legacy)
+			return &legacy, nil
 		}
 	}
 
-	// 3. Fallback: check users table directly
-	var user User
-	if err := r.db.Where("id = ? OR access_token = ? OR access_token_lookup = ? OR access_token_lookup = ?", token, token, lookupKey, legacyKey).First(&user).Error; err == nil {
-		if user.AccessToken != nil && strings.HasPrefix(*user.AccessToken, "$argon2id$") {
-			if crypto.VerifyArgon2id(token, *user.AccessToken) {
-				r.cacheUser(token, &user)
-				return &user, nil
-			}
-		} else {
-			r.cacheUser(token, &user)
-			return &user, nil
-		}
-	}
-
-	// 4. Fallback: check oauth_access_tokens table
+	// 4. OAuth-токены сторонних приложений.
 	var oauth OAuthAccessToken
 	if err := r.db.Where("token = ?", token).First(&oauth).Error; err == nil {
 		if oauth.ExpiresAt == nil || oauth.ExpiresAt.After(time.Now()) {
 			var u User
 			if err := r.db.Where("id = ?", oauth.UserID).First(&u).Error; err == nil {
-				r.cacheUser(token, &u)
+				r.rememberUser(fingerprint, &u)
 				return &u, nil
 			}
 		}
@@ -168,35 +173,37 @@ func (r *Repository) AuthenticateToken(token string) (*User, error) {
 	return nil, errors.New("invalid or expired token")
 }
 
-func (r *Repository) cacheUser(token string, user *User) {
-	if token == "" || user == nil {
+// rememberUser кладёт пользователя только в память процесса (для токенов без сессии устройства).
+func (r *Repository) rememberUser(fingerprint string, user *User) {
+	if fingerprint == "" || user == nil {
 		return
 	}
-	r.authCache.Store(token, authCacheItem{
+	r.authCache.Store(fingerprint, authCacheItem{
 		user:      user,
-		expiresAt: time.Now().Add(5 * time.Minute),
+		expiresAt: time.Now().Add(authMemoryTTL),
 	})
-	if r.redis != nil {
+}
+
+// cacheUser кэширует сессию устройства в памяти и в общем Redis (`session:{sha256(token)}`).
+func (r *Repository) cacheUser(fingerprint string, user *User, sessionID string, ttl time.Duration) {
+	r.rememberUser(fingerprint, user)
+	if r.redis != nil && fingerprint != "" && user != nil && ttl > 0 {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		lookupKey := crypto.TokenLookupKey(token)
-		_ = r.redis.SetUserSession(ctx, token, user, 30*24*time.Hour)
-		if lookupKey != "" {
-			_ = r.redis.SetUserSession(ctx, lookupKey, user, 30*24*time.Hour)
-		}
+		_ = r.redis.SetUserSession(ctx, fingerprint, user, sessionID, ttl)
 	}
 }
 
 func (r *Repository) InvalidateToken(token string) {
-	r.authCache.Delete(token)
-	if r.redis != nil && token != "" {
+	if token == "" {
+		return
+	}
+	fingerprint := crypto.HashToken(token)
+	r.authCache.Delete(fingerprint)
+	if r.redis != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		lookupKey := crypto.TokenLookupKey(token)
-		_ = r.redis.client.Del(ctx, "session:"+token).Err()
-		if lookupKey != "" {
-			_ = r.redis.client.Del(ctx, "session:"+lookupKey).Err()
-		}
+		_ = r.redis.client.Del(ctx, "session:"+fingerprint).Err()
 	}
 }
 

@@ -2,10 +2,13 @@
 
 import FeedPageShell from '@/components/social/FeedPageShell'
 import DeveloperSettings from '@/components/settings/DeveloperSettings'
+import DeviceSessions from '@/components/settings/DeviceSessions'
 import BrowserPermissions from '@/components/settings/BrowserPermissions'
 import MailApiSettings from '@/components/settings/MailApiSettings'
 import PasswordInput from '@/components/ui/PasswordInput'
 import { useAuth } from '@/lib/AuthContext'
+import { useNotificationPrefs } from '@/lib/notifications/preferences'
+import { requestNotificationPermission } from '@/lib/notifications/system'
 import { setUser } from '@/lib/features/authSlice'
 import { useAppDispatch } from '@/lib/hooks'
 import { useToast } from '@/lib/ToastContext'
@@ -30,18 +33,6 @@ const CHAT_THEMES = [
 
 const clamp = (n: number, min: number, max: number) => Math.min(max, Math.max(min, n))
 
-type SessionItem = {
-	session_id: string
-	ip?: string
-	user_agent?: string
-	device?: string
-	platform?: string
-	browser?: string
-	created_at?: string
-	last_seen?: string
-	is_current?: boolean
-}
-
 export default function SettingsPage() {
 	const { user, logout } = useAuth()
 	const { showToast } = useToast()
@@ -53,9 +44,27 @@ export default function SettingsPage() {
 	const [developerEnabled, setDeveloperEnabled] = useState(false)
 	const [apiKey, setApiKey] = useState<string | null>(null)
 	const [apiKeyLoading, setApiKeyLoading] = useState(false)
-	const [notifAlerts, setNotifAlerts] = useState(true)
-	const [notifSounds, setNotifSounds] = useState(true)
-	const [notifIncomingCall, setNotifIncomingCall] = useState(true)
+	// Настройки уведомлений сохраняются на устройстве и применяются NotificationBell / звонками.
+	const [notifPrefs, updateNotifPrefs] = useNotificationPrefs()
+	const notifAlerts = notifPrefs.alerts
+	const notifSounds = notifPrefs.sounds
+	const notifIncomingCall = notifPrefs.incomingCall
+	const ringtoneVolume = notifPrefs.ringtoneVolume
+	const messageVolume = notifPrefs.messageVolume
+	const setNotifSounds = (sounds: boolean) => updateNotifPrefs({ sounds })
+	const setNotifIncomingCall = (incomingCall: boolean) => updateNotifPrefs({ incomingCall })
+	const setRingtoneVolume = (value: number) => updateNotifPrefs({ ringtoneVolume: value })
+	const setMessageVolume = (value: number) => updateNotifPrefs({ messageVolume: value })
+	const setNotifAlerts = async (alerts: boolean) => {
+		updateNotifPrefs({ alerts })
+		if (!alerts) return
+		const permission = await requestNotificationPermission()
+		if (permission === 'denied') {
+			showToast('Уведомления запрещены в настройках браузера для vondic.ru', 'warning')
+		} else if (permission === 'unsupported') {
+			showToast('Браузер не поддерживает системные уведомления', 'warning')
+		}
+	}
 	const [theme, setTheme] = useState<'system' | 'dark' | 'light'>('system')
 	const [fontSize, setFontSize] = useState<number>(14)
 	const [borderRadius, setBorderRadius] = useState<number>(12)
@@ -71,11 +80,6 @@ export default function SettingsPage() {
 	const [chatBgGrid, setChatBgGrid] = useState<boolean>(false)
 	const [deleteConfirmText, setDeleteConfirmText] = useState('')
 	const [deleteLoading, setDeleteLoading] = useState(false)
-	const [sessions, setSessions] = useState<SessionItem[]>([])
-	const [sessionsLoading, setSessionsLoading] = useState(false)
-	const [terminatingSessionIds, setTerminatingSessionIds] = useState<string[]>(
-		[],
-	)
 	const [changePasswordOpen, setChangePasswordOpen] = useState(false)
 	const [currentPassword, setCurrentPassword] = useState('')
 	const [newPassword, setNewPassword] = useState('')
@@ -95,8 +99,6 @@ export default function SettingsPage() {
 	const [activeTab, setActiveTab] = useState<
 		'system' | 'mail' | 'interface' | 'sounds'
 	>('system')
-	const [ringtoneVolume, setRingtoneVolume] = useState<number>(70)
-	const [messageVolume, setMessageVolume] = useState<number>(50)
 	const [isOauthModalOpen, setIsOauthModalOpen] = useState(false)
 	const [encProxyUrl, setEncProxyUrlState] = useState('')
 	const [encProxyStatus, setEncProxyStatusState] = useState<EncProxyStatus>('disconnected')
@@ -115,38 +117,6 @@ export default function SettingsPage() {
 			setSecretKey(user.two_factor_secret || null)
 			setLoginAlertEnabled(!!user.login_alert_enabled)
 			setDeveloperEnabled(!!user.is_developer)
-		}
-	}, [user?.id])
-
-	const loadSessions = async () => {
-		setSessionsLoading(true)
-		try {
-			const res = await fetch('/api/auth/sessions')
-			const data = await res.json()
-			if (!res.ok) {
-				throw new Error(data.error || 'Не удалось получить сессии')
-			}
-			const items = (Array.isArray(data.sessions) ? data.sessions : []).map((s: any) => ({
-				session_id: s.id,
-				device: s.device_type || 'web',
-				browser: s.device_name || s.device_type || 'web',
-				ip: s.ip_address || '—',
-				user_agent: s.device_name || s.device_type || 'web',
-				last_seen: s.last_active,
-				created_at: s.created_at,
-				is_current: false,
-			}))
-			setSessions(items)
-		} catch (e: any) {
-			showToast(e.message || 'Не удалось получить сессии', 'error')
-		} finally {
-			setSessionsLoading(false)
-		}
-	}
-
-	useEffect(() => {
-		if (user?.id) {
-			loadSessions()
 		}
 	}, [user?.id])
 
@@ -673,40 +643,6 @@ export default function SettingsPage() {
 		}
 	}
 
-	const terminateSession = async (sessionId: string) => {
-		setTerminatingSessionIds(prev => [...prev, sessionId])
-		try {
-			const res = await fetch(`/api/auth/sessions/${sessionId}`, {
-				method: 'DELETE',
-			})
-			const data = await res.json()
-			if (!res.ok) throw new Error(data.error || 'Не удалось завершить сессию')
-			setSessions(prev => prev.filter(item => item.session_id !== sessionId))
-			showToast('Сессия завершена', 'success')
-		} catch (e: any) {
-			showToast(e.message || 'Не удалось завершить сессию', 'error')
-		} finally {
-			setTerminatingSessionIds(prev => prev.filter(id => id !== sessionId))
-		}
-	}
-
-	const terminateOtherSessions = async () => {
-		setSessionsLoading(true)
-		try {
-			const res = await fetch('/api/auth/sessions', {
-				method: 'POST',
-			})
-			const data = await res.json()
-			if (!res.ok) throw new Error(data.error || 'Не удалось завершить другие сессии')
-			showToast('Все другие сеансы завершены', 'success')
-			await loadSessions()
-		} catch (e: any) {
-			showToast(e.message || 'Ошибка завершения сеансов', 'error')
-		} finally {
-			setSessionsLoading(false)
-		}
-	}
-
 	const [privacySettings, setPrivacySettings] = useState({
 		who_can_see_last_seen: 'everybody',
 		who_can_call: 'everybody',
@@ -886,47 +822,6 @@ export default function SettingsPage() {
 		const date = new Date(value)
 		if (Number.isNaN(date.getTime())) return value
 		return date.toLocaleString('ru-RU')
-	}
-
-	const getSessionLabel = (session: SessionItem) => {
-		const parts = [
-			formatDevice(session.device),
-			formatPlatform(session.platform),
-		].filter(Boolean)
-		return parts.length ? parts.join(' · ') : 'Устройство'
-	}
-	const formatBrowser = (value?: string) => {
-		if (!value) return '—'
-		if (value === 'unknown' || value === 'node') return ''
-		if (value === 'edge') return 'Edge'
-		if (value === 'chrome') return 'Chrome'
-		if (value === 'firefox') return 'Firefox'
-		if (value === 'safari') return 'Safari'
-		if (value === 'opera') return 'Opera'
-		if (value === 'web') return 'Браузер'
-		if (value === 'desktop') return 'Desktop'
-		if (value === 'mobile') return 'Mobile'
-		return value
-	}
-
-	const formatDevice = (value?: string) => {
-		if (!value) return ''
-		if (value === 'unknown') return ''
-		if (value === 'web') return 'Браузер'
-		if (value === 'desktop') return 'Компьютер'
-		if (value === 'mobile') return 'Телефон'
-		if (value === 'tablet') return 'Планшет'
-		return value
-	}
-
-	const formatPlatform = (value?: string) => {
-		if (!value) return ''
-		if (value === 'unknown') return ''
-		if (value === 'macos') return 'macOS'
-		if (value === 'ios') return 'iOS'
-		if (value === 'android') return 'Android'
-		if (value === 'windows') return 'Windows'
-		return value
 	}
 
 	if (!user) return null
@@ -1330,118 +1225,7 @@ export default function SettingsPage() {
 												)}
 											</div>
 										)}
-										<div className='mt-4 rounded-xl border border-[#30363d] bg-[#0e1117] p-4'>
-											<div className='flex items-center justify-between mb-3'>
-												<div>
-													<p className='text-sm font-medium text-white'>
-														Сессии
-													</p>
-													<p className='text-xs text-gray-400'>
-														Устройства, где выполнен вход
-													</p>
-												</div>
-												<div className='flex items-center gap-2'>
-													<button
-														onClick={terminateOtherSessions}
-														disabled={sessionsLoading || sessions.length <= 1}
-														className='rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-1 text-xs text-rose-300 hover:bg-rose-500/20 transition disabled:opacity-40'
-													>
-														Завершить другие сеансы
-													</button>
-													<button
-														onClick={loadSessions}
-														disabled={sessionsLoading}
-														className='rounded-lg border border-white/10 bg-white/5 px-3 py-1 text-xs text-gray-300 hover:bg-white/10 transition disabled:opacity-60'
-													>
-														{sessionsLoading ? 'Обновление...' : 'Обновить'}
-													</button>
-												</div>
-											</div>
-											{sessionsLoading ? (
-												<div className='text-sm text-gray-400'>Загрузка...</div>
-											) : sessions.length === 0 ? (
-												<div className='text-sm text-gray-400'>Сессий нет</div>
-											) : (
-												<div className='space-y-3'>
-													<AnimatePresence>
-														{sessions.map(session => {
-															const isCurrent = !!session.is_current
-															const isTerminating =
-																terminatingSessionIds.includes(
-																	session.session_id,
-																)
-															const browserLabel = formatBrowser(
-																session.browser,
-															)
-															return (
-																<motion.div
-																	layout
-																	key={session.session_id}
-																	initial={{ opacity: 0, y: 10 }}
-																	animate={{ opacity: 1, y: 0 }}
-																	exit={{ opacity: 0, y: -10 }}
-																	transition={{ duration: 0.2 }}
-																	className='flex items-start justify-between gap-3 rounded-lg border border-[#30363d] bg-[#0e1117] p-3'
-																>
-																	<div className='space-y-2'>
-																		<div className='flex flex-wrap items-center gap-2'>
-																			<p className='text-sm text-white'>
-																				{getSessionLabel(session)}
-																			</p>
-																			{browserLabel ? (
-																				<span className='rounded-full bg-[#0077FF]/15 px-2 py-0.5 text-[11px] text-[#0077FF]'>
-																					{browserLabel}
-																				</span>
-																			) : null}
-																		</div>
-																		<div className='text-xs text-gray-400 space-y-1'>
-																			<p>IP: {session.ip || '—'}</p>
-																			<p>
-																				Последняя активность:{' '}
-																				{formatDateTime(session.last_seen)}
-																			</p>
-																			<p>
-																				Создана:{' '}
-																				{formatDateTime(session.created_at)}
-																			</p>
-																		</div>
-																		{session.user_agent &&
-																		session.user_agent !== 'node' ? (
-																			<p className='text-[11px] text-gray-500 break-all'>
-																				{session.user_agent}
-																			</p>
-																		) : null}
-																	</div>
-																	<div className='flex flex-col items-end gap-2'>
-																		{isCurrent ? (
-																			<span className='rounded-full bg-emerald-500/20 px-2 py-1 text-[11px] text-emerald-300'>
-																				Текущая
-																			</span>
-																		) : session.device === 'mobile' ? (
-																			<span className='rounded-full bg-gray-500/20 px-2 py-1 text-[11px] text-gray-400'>
-																				Мобильное приложение
-																			</span>
-																		) : (
-																			<button
-																				onClick={() =>
-																					terminateSession(session.session_id)
-																				}
-																				disabled={isTerminating}
-																				className='rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-1 text-xs text-rose-200 hover:bg-rose-500/20 transition disabled:opacity-60'
-																			>
-																				{isTerminating
-																					? 'Завершаю...'
-																					: 'Завершить'}
-																			</button>
-																		)}
-																	</div>
-																</motion.div>
-															)
-														})}
-													</AnimatePresence>
-												</div>
-											)}
-										</div>
+										<DeviceSessions />
 
 										{/* Privacy Settings Card */}
 										<div className='mt-4 rounded-xl border border-[#30363d] bg-[#0e1117] p-4 space-y-4'>

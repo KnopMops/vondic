@@ -4,34 +4,33 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "botiksdk"
-version = "0.7.0"
-description = "Python SDK для Vontic Bot Platform — с поддержкой aiogram-style API. Подробная документация: https://vondic.ru/api-docs"
+version = "1.0.0"
+description = "Асинхронный Python SDK для Vondic Bot Platform в стиле aiogram 3"
 readme = "README.md"
 authors = [
   { name = "Vondic", email = "support@vondic.com" },
 ]
 license = { text = "MIT" }
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 classifiers = [
     "Programming Language :: Python :: 3",
     "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
-    "Development Status :: 4 - Beta",
     "Framework :: AsyncIO",
     "Intended Audience :: Developers",
     "Topic :: Communications :: Chat",
 ]
 dependencies = [
-    "requests>=2.32.5",
-    "websocket-client>=1.6.0",
+    "aiohttp>=3.9.0",
 ]
+
+[project.optional-dependencies]
+redis = ["redis>=5.0.0"]
 
 [project.urls]
 "Homepage" = "https://github.com/vondic/vondic/tree/main/botiksdk"
 "Bug Tracker" = "https://github.com/vondic/vondic/issues"
 
-[tool.setuptools]
-packages = ["botiksdk"]
-
-[tool.setuptools.package-dir]
-botiksdk = "."
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["botiksdk*"]

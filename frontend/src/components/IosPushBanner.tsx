@@ -1,5 +1,6 @@
 'use client'
 
+import { requestNotificationPermission } from '@/lib/notifications/system'
 import { useEffect, useState } from 'react'
 import { LuX as Close, LuSmartphone as Phone, LuShare2 as Share, LuBell as Bell } from 'react-icons/lu'
 
@@ -32,11 +33,9 @@ export default function IosPushBanner() {
 
 	const handleRequestPermission = async () => {
 		try {
-			if (typeof Notification !== 'undefined') {
-				const perm = await Notification.requestPermission()
-				if (perm === 'granted') {
-					window.location.reload()
-				}
+			const perm = await requestNotificationPermission()
+			if (perm === 'granted') {
+				window.location.reload()
 			}
 		} catch (e) {
 			console.warn('Push permission error:', e)

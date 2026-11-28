@@ -1,3 +1,7 @@
+django>=6.0.0
+django-bolt>=0.13.0
+msgspec>=0.22.0
+django-redis>=7.0.0
 fastapi>=0.110.0
 uvicorn[standard]>=0.28.0
 gunicorn>=21.2.0
@@ -26,7 +30,6 @@ urllib3==2.2.3
 charset-normalizer==3.3.2
 chardet==5.2.0
 cryptography
-stripe
 pytz
 psycopg2-binary
 psycopg[binary]>=3.2.0

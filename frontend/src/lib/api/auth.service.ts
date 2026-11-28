@@ -38,7 +38,42 @@ export interface AuthResponse {
   user: UserSessionData
 }
 
+export type DeviceType = 'web' | 'mobile' | 'desktop'
+
+/** Сессия = одно устройство, где выполнен вход. Количество не ограничено. */
+export interface DeviceSession {
+  id: string
+  device_type: DeviceType
+  device_name: string | null
+  browser: string
+  os: string
+  user_agent: string | null
+  ip_address: string | null
+  created_at: string | null
+  last_active: string | null
+  expires_at: string | null
+  is_current: boolean
+}
+
+export interface DeviceSessionsResponse {
+  sessions: DeviceSession[]
+  current_session_id: string | null
+  total: number
+}
+
 export const authService = {
+  async getDeviceSessions(): Promise<DeviceSessionsResponse> {
+    return apiClient.get<DeviceSessionsResponse>('/auth/device-sessions')
+  },
+
+  async terminateDeviceSession(sessionId: string): Promise<{ ok: boolean }> {
+    return apiClient.delete<{ ok: boolean }>(`/auth/device-sessions/${encodeURIComponent(sessionId)}`)
+  },
+
+  async terminateOtherDeviceSessions(): Promise<{ ok: boolean; terminated: number }> {
+    return apiClient.post<{ ok: boolean; terminated: number }>('/auth/device-sessions/terminate-others')
+  },
+
   async login(payload: LoginPayload): Promise<AuthResponse> {
     return apiClient.post<AuthResponse>('/auth/login', payload)
   },

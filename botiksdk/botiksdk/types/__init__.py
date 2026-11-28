@@ -1,0 +1,72 @@
+"""Типы Bot API: сообщения, пользователи, клавиатуры, файлы."""
+from botiksdk.types.base import VondicObject
+from botiksdk.types.callback_query import CallbackQuery
+from botiksdk.types.input_file import BufferedInputFile, FSInputFile, InputFile, URLInputFile
+from botiksdk.types.input_media import (
+    InputMedia,
+    InputMediaAnimation,
+    InputMediaAudio,
+    InputMediaDocument,
+    InputMediaPhoto,
+    InputMediaVideo,
+)
+from botiksdk.types.message import Message
+from botiksdk.types.objects import (
+    Animation,
+    Audio,
+    BotCommand,
+    BotCommandScope,
+    BotCommandScopeAllPrivateChats,
+    BotCommandScopeDefault,
+    BotDescription,
+    Chat,
+    ChatFull,
+    ChatInviteLink,
+    ChatMember,
+    ChatPermissions,
+    Contact,
+    Dice,
+    Document,
+    File,
+    ForceReply,
+    Game,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    InviteLink,
+    KeyboardButton,
+    KeyboardButtonPollType,
+    LinkPreviewOptions,
+    Location,
+    MessageEntity,
+    MessageId,
+    PhotoSize,
+    Poll,
+    PollAnswer,
+    PollOption,
+    ReplyKeyboardMarkup,
+    ReplyKeyboardRemove,
+    ReplyMarkup,
+    ReplyParameters,
+    Sticker,
+    User,
+    UserProfilePhotos,
+    Venue,
+    Video,
+    VideoNote,
+    Voice,
+    WebAppInfo,
+    WebhookInfo,
+)
+from botiksdk.types.update import Update
+
+__all__ = [
+    "Animation", "Audio", "BotCommand", "BotCommandScope", "BotCommandScopeAllPrivateChats",
+    "BotCommandScopeDefault", "BotDescription", "BufferedInputFile", "CallbackQuery", "Chat", "ChatFull",
+    "ChatInviteLink", "ChatMember", "ChatPermissions", "Contact", "Dice", "Document", "FSInputFile", "File",
+    "ForceReply", "Game", "InlineKeyboardButton", "InlineKeyboardMarkup", "InputFile", "InputMedia",
+    "InputMediaAnimation", "InputMediaAudio", "InputMediaDocument", "InputMediaPhoto", "InputMediaVideo",
+    "InviteLink", "KeyboardButton", "KeyboardButtonPollType", "LinkPreviewOptions", "Location", "Message",
+    "MessageEntity", "MessageId", "PhotoSize", "Poll", "PollAnswer", "PollOption", "ReplyKeyboardMarkup",
+    "ReplyKeyboardRemove", "ReplyMarkup", "ReplyParameters", "Sticker", "URLInputFile", "Update", "User",
+    "UserProfilePhotos", "Venue", "Video", "VideoNote", "Voice", "VondicObject", "WebAppInfo", "WebhookInfo",
+]

@@ -12,17 +12,18 @@ import (
 )
 
 type UserSessionPayload struct {
-	ID              string  `json:"id"`
-	UserID          string  `json:"user_id"`
-	Username        string  `json:"username"`
-	Email           string  `json:"email"`
-	Role            string  `json:"role"`
-	AvatarURL       string  `json:"avatar_url"`
-	IsBlocked       int     `json:"is_blocked"`
-	IsBlockedSystem int     `json:"is_blocked_system"`
-	DeviceType      string  `json:"device_type"`
-	CreatedAt       string  `json:"created_at"`
-	ExpiresAt       string  `json:"expires_at"`
+	ID              string `json:"id"`
+	UserID          string `json:"user_id"`
+	Username        string `json:"username"`
+	Email           string `json:"email"`
+	Role            string `json:"role"`
+	AvatarURL       string `json:"avatar_url"`
+	IsBlocked       int    `json:"is_blocked"`
+	IsBlockedSystem int    `json:"is_blocked_system"`
+	DeviceType      string `json:"device_type"`
+	SessionID       string `json:"session_id"`
+	CreatedAt       string `json:"created_at"`
+	ExpiresAt       string `json:"expires_at"`
 }
 
 type RedisClient struct {
@@ -60,7 +61,8 @@ func (r *RedisClient) Close() error {
 	return nil
 }
 
-// GetUserSession fetches full cached 30-day user session from Redis
+// GetUserSession читает сессию по ключу `session:{sha256(token)}` (общий формат с FastAPI).
+// key — SHA-256 полного токена (crypto.HashToken), а не сам токен и не его lookup-часть.
 func (r *RedisClient) GetUserSession(ctx context.Context, key string) (*User, error) {
 	if r == nil || r.client == nil || key == "" {
 		return nil, fmt.Errorf("redis not available")
@@ -106,8 +108,9 @@ func (r *RedisClient) GetUserSession(ctx context.Context, key string) (*User, er
 	}, nil
 }
 
-// SetUserSession saves user session into Redis with given TTL (default 30 days = 2592000s)
-func (r *RedisClient) SetUserSession(ctx context.Context, key string, user *User, ttl time.Duration) error {
+// SetUserSession saves user session into Redis with given TTL (default 30 days = 2592000s).
+// key — SHA-256 полного токена (crypto.HashToken).
+func (r *RedisClient) SetUserSession(ctx context.Context, key string, user *User, sessionID string, ttl time.Duration) error {
 	if r == nil || r.client == nil || key == "" || user == nil {
 		return nil
 	}
@@ -139,14 +142,15 @@ func (r *RedisClient) SetUserSession(ctx context.Context, key string, user *User
 	}
 
 	payload := UserSessionPayload{
-		ID:         user.ID,
-		UserID:     user.ID,
-		Username:   uname,
-		AvatarURL:  avatar,
-		Role:       role,
-		IsBlocked:  blocked,
-		CreatedAt:  time.Now().UTC().Format(time.RFC3339),
-		ExpiresAt:  time.Now().UTC().Add(ttl).Format(time.RFC3339),
+		ID:        user.ID,
+		UserID:    user.ID,
+		Username:  uname,
+		AvatarURL: avatar,
+		Role:      role,
+		IsBlocked: blocked,
+		SessionID: sessionID,
+		CreatedAt: time.Now().UTC().Format(time.RFC3339),
+		ExpiresAt: time.Now().UTC().Add(ttl).Format(time.RFC3339),
 	}
 
 	bytes, err := json.Marshal(payload)

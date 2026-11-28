@@ -73,6 +73,7 @@ import {
 } from '@/lib/stores/callStore'
 import { useToast } from '@/lib/ToastContext'
 import { Channel, Group, Message, User } from '@/lib/types'
+import { botsService } from '@/lib/api/bots.service'
 import { getAttachmentUrl, getAvatarUrl, parseAsUtc } from '@/lib/utils'
 import { AnimatePresence, motion } from 'framer-motion'
 import Link from 'next/link'
@@ -1180,6 +1181,18 @@ export default function MessengerPage() {
 				}
 			}
 		} catch {}
+		// Команды, объявленные ботом (setMyCommands), — с настоящими описаниями.
+		const botId = selectedFriend.id
+		botsService.getCommands(botId).then(commands => {
+			if (!commands.length) return
+			setBotCommandHintsById(prev => {
+				const map = new Map((prev[botId] || []).map(item => [item.command, item]))
+				for (const c of commands) {
+					map.set(c.command, { command: c.command, title: `/${c.command}`, description: c.description })
+				}
+				return { ...prev, [botId]: Array.from(map.values()) }
+			})
+		})
 	}, [selectedFriend, botUser.id, user?.id])
 
 	useEffect(() => {
@@ -2652,7 +2665,7 @@ export default function MessengerPage() {
 		// Find the most recent bot message that specified a reply keyboard or explicit removal
 		for (let i = botMessages.length - 1; i >= 0; i--) {
 			const msg = botMessages[i]
-			if (!msg.isOwn && msg.reply_markup?.is_keyboard && Array.isArray(msg.reply_markup.keyboard)) {
+			if (!msg.isOwn && Array.isArray((msg.reply_markup as any)?.keyboard)) {
 				setActiveReplyKeyboard(msg.reply_markup.keyboard)
 				return
 			}
@@ -4252,12 +4265,70 @@ export default function MessengerPage() {
 		}
 	}, [])
 
+	// Очередь бота содержит сообщения в формате Telegram и служебные действия (поле action):
+	// edit — сообщение изменено (editMessageText/Caption/ReplyMarkup), delete — удалено,
+	// callback_answer — ответ на нажатие кнопки (answerCallbackQuery), chat_action — «печатает…».
+	const botMediaFields = (item: any) => ({
+		bot_photo: item?.photo || undefined,
+		bot_video: item?.video || item?.animation || undefined,
+		bot_document: item?.document || undefined,
+		bot_audio: item?.audio || undefined,
+		bot_voice: item?.voice || undefined,
+		bot_video_note: item?.video_note || undefined,
+		bot_sticker: item?.sticker || undefined,
+		bot_location: item?.location || undefined,
+		bot_venue: item?.venue || undefined,
+		bot_contact: item?.contact || undefined,
+		bot_poll: item?.poll || undefined,
+		bot_dice: item?.dice || undefined,
+		bot_caption: item?.caption || undefined,
+	})
+
 	const appendBotOutboxItems = (botId: string, items: any[]) => {
 		if (!Array.isArray(items) || !items.length) return
 		const texts: string[] = []
+		const actions = items.filter(item => item?.action)
+		for (const item of actions) {
+			if (item.action === 'callback_answer' && item.text) {
+				if (item.show_alert) {
+					window.alert(String(item.text))
+				} else {
+					showToast(String(item.text), 'info')
+				}
+			}
+			if (item.action === 'callback_answer' && typeof item.url === 'string' && item.url.startsWith('https://')) {
+				window.open(item.url, '_blank', 'noopener,noreferrer')
+			}
+		}
 		setBotMessages(prev => {
-			const next = [...prev]
+			let next = [...prev]
 			for (const item of items) {
+				if (item?.action === 'edit' && item.message_id) {
+					const targetId = String(item.message_id)
+					next = next.map(m =>
+						m.bot_message_id === targetId
+							? {
+									...m,
+									content: item.text !== undefined ? String(item.text) : m.content,
+									bot_caption: item.caption !== undefined ? item.caption : m.bot_caption,
+									reply_markup:
+										item.reply_markup !== undefined
+											? item.reply_markup && Object.keys(item.reply_markup).length
+												? item.reply_markup
+												: undefined
+											: m.reply_markup,
+									is_edited: true,
+								}
+							: m,
+					)
+					continue
+				}
+				if (item?.action === 'delete' && item.message_id) {
+					const targetId = String(item.message_id)
+					next = next.filter(m => m.bot_message_id !== targetId)
+					continue
+				}
+				if (item?.action) continue
 				const rawMessageId = String(
 					item?.message_id || `${Date.now()}-${Math.random()}`,
 				)
@@ -4266,10 +4337,11 @@ export default function MessengerPage() {
 				botMessageIdsRef.current.add(dedupeKey)
 				const rawDate = item?.date ? Number(item.date) : NaN
 				const dateMs = Number.isFinite(rawDate) ? rawDate * 1000 : Date.now()
-				const mediaTypes = ['game', 'photo', 'video', 'document', 'audio', 'voice', 'video_note', 'sticker', 'location', 'venue', 'contact', 'poll', 'dice']
+				const mediaTypes = ['game', 'photo', 'video', 'animation', 'document', 'audio', 'voice', 'video_note', 'sticker', 'location', 'venue', 'contact', 'poll', 'dice']
 				const msgType = item?.type || mediaTypes.find(t => item?.[t]) || 'text'
 				next.push({
 					id: dedupeKey,
+					bot_message_id: item?.message_id ? String(item.message_id) : undefined,
 					sender_id: botId,
 					content: String(item?.text || ''),
 					timestamp: new Date(dateMs).toISOString(),
@@ -4278,20 +4350,7 @@ export default function MessengerPage() {
 					type: msgType,
 					game: item?.game || undefined,
 					reply_markup: item?.reply_markup || undefined,
-					// Pass through all content types from bot outbox
-					bot_photo: item?.photo || undefined,
-					bot_video: item?.video || undefined,
-					bot_document: item?.document || undefined,
-					bot_audio: item?.audio || undefined,
-					bot_voice: item?.voice || undefined,
-					bot_video_note: item?.video_note || undefined,
-					bot_sticker: item?.sticker || undefined,
-					bot_location: item?.location || undefined,
-					bot_venue: item?.venue || undefined,
-					bot_contact: item?.contact || undefined,
-					bot_poll: item?.poll || undefined,
-					bot_dice: item?.dice || undefined,
-					bot_caption: item?.caption || undefined,
+					...botMediaFields(item),
 				})
 				if (item?.text) texts.push(String(item.text))
 			}

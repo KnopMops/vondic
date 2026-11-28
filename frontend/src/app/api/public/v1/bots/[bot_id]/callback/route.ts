@@ -2,10 +2,10 @@ import { getAccessToken } from '@/lib/auth.utils'
 import { NextRequest, NextResponse } from 'next/server'
 import { getBackendUrl } from '@/lib/server-urls'
 
-export async function POST(req: NextRequest, { params }: { params: { bot_id: string } }) {
+export async function POST(req: NextRequest, { params }: { params: Promise<{ bot_id: string }> }) {
 	try {
 		const body = await req.json().catch(() => ({}))
-		const { bot_id } = params
+		const { bot_id } = await params
 		
 		let token = await getAccessToken(req)
 		
@@ -23,11 +23,12 @@ export async function POST(req: NextRequest, { params }: { params: { bot_id: str
 		const backendUrl = getBackendUrl()
 		const payload = { ...body, access_token: token }
 		
-		console.log('[Bots Callback] Forwarding to backend:', `${backendUrl}/api/public/v1/bots/${bot_id}/callback`)
-		
 		const response = await fetch(`${backendUrl}/api/public/v1/bots/${bot_id}/callback`, {
 			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
+			headers: {
+				'Content-Type': 'application/json',
+				...(token ? { Authorization: `Bearer ${token}` } : {}),
+			},
 			body: JSON.stringify(payload),
 		})
 
