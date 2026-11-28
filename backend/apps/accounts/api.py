@@ -173,9 +173,40 @@ async def login(request: Request, body: LoginRequest) -> dict[str, Any]:
 
 
 @auth_router.post("/refresh")
-async def refresh_session(body: RefreshRequest) -> dict[str, Any]:
-    ref_sha = sha256_hex(body.refresh_token.strip())
+async def refresh_session(request: Request) -> dict[str, Any]:
+    import json as _json
+    from apps.core.auth import _header
+
+    raw_token = ""
+    raw_body = getattr(request, "body", None)
+    if raw_body:
+        try:
+            body_data = _json.loads(raw_body.decode("utf-8") if isinstance(raw_body, (bytes, bytearray)) else raw_body)
+            if isinstance(body_data, dict) and body_data.get("refresh_token"):
+                raw_token = str(body_data["refresh_token"]).strip()
+        except Exception:
+            pass
+
+    if not raw_token:
+        auth_hdr = _header(request, "authorization")
+        if auth_hdr.startswith("Bearer "):
+            raw_token = auth_hdr[7:].strip()
+
+    if not raw_token:
+        cookies = getattr(request, "cookies", None) or {}
+        raw_token = str(cookies.get("refresh_token") or "").strip()
+
+    if not raw_token:
+        raise HTTPException(status_code=401, detail="Не передан refresh_token")
+
+    ref_sha = sha256_hex(raw_token)
     session = await UserSession.objects.select_related("user").filter(refresh_token_sha256=ref_sha).afirst()
+    if not session:
+        # Fallback для старых сессий без refresh_token_sha256
+        legacy = await UserSession.objects.select_related("user").filter(refresh_token_lookup=raw_token[:16]).afirst()
+        if legacy and (legacy.refresh_token_hash == ref_sha or verify_password(raw_token, legacy.refresh_token_hash)):
+            session = legacy
+
     if not session or session.is_expired():
         raise HTTPException(status_code=401, detail="Недействительный или истёкший refresh_token")
 
@@ -202,6 +233,7 @@ async def refresh_session(body: RefreshRequest) -> dict[str, Any]:
         "access_token": new_access,
         "refresh_token": new_refresh,
         "token_type": "Bearer",
+        "user": _user_public_dict(session.user, is_self=True),
     }
 
 
@@ -237,13 +269,16 @@ async def yandex_login(login_hint: Optional[str] = None, state: Optional[str] = 
 
 
 @auth_router.get("/me")
+@auth_router.post("/me")
 async def auth_me(request: Request) -> dict[str, Any]:
     auth = await authenticate_request(request)
-    return _user_public_dict(auth.user, is_self=True)
+    u = _user_public_dict(auth.user, is_self=True)
+    return {"user": u, **u}
 
 
+@auth_router.get("/device-sessions")
 @auth_router.get("/sessions")
-async def list_sessions(request: Request) -> list[dict[str, Any]]:
+async def list_sessions(request: Request) -> dict[str, Any]:
     auth = await authenticate_request(request)
     items = []
     async for s in UserSession.objects.filter(user=auth.user).order_by("-last_active"):
@@ -254,10 +289,12 @@ async def list_sessions(request: Request) -> list[dict[str, Any]]:
             "ip_address": s.ip_address,
             "last_active": s.last_active.isoformat() if s.last_active else None,
             "created_at": s.created_at.isoformat() if s.created_at else None,
+            "expires_at": s.expires_at.isoformat() if s.expires_at else None,
         })
-    return items
+    return {"sessions": items, "total": len(items)}
 
 
+@auth_router.delete("/device-sessions/{session_id}")
 @auth_router.delete("/sessions/{session_id}")
 async def revoke_session(request: Request, session_id: str) -> dict[str, bool]:
     auth = await authenticate_request(request)
@@ -267,10 +304,33 @@ async def revoke_session(request: Request, session_id: str) -> dict[str, bool]:
     if session.access_token_sha256:
         await cache.adelete(f"session:{session.access_token_sha256}")
     await session.adelete()
-    return {"revoked": True}
+    return {"ok": True, "revoked": True}
 
 
 # ── Users endpoints ───────────────────────────────────────────────
+
+class PushSubscribeRequest(msgspec.Struct):
+    endpoint: str
+    p256dh: str = ""
+    auth: str = ""
+    platform: str = "web"
+
+
+@users_router.post("/internal/push-subscribe")
+async def push_subscribe(request: Request, body: PushSubscribeRequest) -> dict[str, Any]:
+    import json as _json
+
+    auth = await authenticate_request(request)
+    token_payload = _json.dumps(
+        {"endpoint": body.endpoint, "keys": {"p256dh": body.p256dh, "auth": body.auth}},
+        ensure_ascii=False,
+    )
+    device, _ = await Device.objects.aupdate_or_create(
+        token=token_payload,
+        defaults={"user": auth.user, "platform": body.platform, "device_type": "web"},
+    )
+    return {"ok": True, "id": str(device.id)}
+
 
 @users_router.get("/me")
 async def users_me(request: Request) -> dict[str, Any]:

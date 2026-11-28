@@ -63,6 +63,15 @@ def extract_bearer_or_cookie(request: Request) -> Optional[str]:
     token = cookies.get("access_token")
     if token:
         return str(token).strip()
+    # Поддержка POST /api/v1/auth/me с JSON-телом {"access_token": "..."} (Next.js proxy)
+    raw_body = getattr(request, "body", None)
+    if raw_body:
+        try:
+            body_data = json.loads(raw_body.decode("utf-8") if isinstance(raw_body, (bytes, bytearray)) else raw_body)
+            if isinstance(body_data, dict) and body_data.get("access_token"):
+                return str(body_data["access_token"]).strip()
+        except Exception:
+            pass
     return None
 
 
