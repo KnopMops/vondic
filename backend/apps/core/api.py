@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import msgspec
+from asgiref.sync import sync_to_async
 from django.db import connection
 from django_bolt import Router
 
@@ -20,7 +21,7 @@ class HealthResponse(msgspec.Struct):
 async def _check_health() -> HealthResponse:
     db_status = "ok"
     try:
-        connection.ensure_connection()
+        await sync_to_async(connection.ensure_connection)()
     except Exception:
         db_status = "error"
 

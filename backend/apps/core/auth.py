@@ -43,26 +43,34 @@ def sha256_hex(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
+def _header(request: Request, name: str) -> str:
+    headers = request.headers or {}
+    val = headers.get(name) or headers.get(name.lower()) or headers.get(name.title()) or ""
+    return str(val)
+
+
 def extract_bearer_or_cookie(request: Request) -> Optional[str]:
-    auth = request.headers.get("authorization", "")
+    auth = _header(request, "authorization")
     if auth.startswith("Bearer "):
         token = auth[7:].strip()
         if token:
             return token
-    token = request.query_params.get("access_token")
+    query = getattr(request, "query", None) or {}
+    token = query.get("access_token")
     if token:
-        return token.strip()
-    token = request.cookies.get("access_token")
+        return str(token).strip()
+    cookies = getattr(request, "cookies", None) or {}
+    token = cookies.get("access_token")
     if token:
-        return token.strip()
+        return str(token).strip()
     return None
 
 
 def extract_bot_token(request: Request) -> Optional[str]:
-    auth = request.headers.get("authorization", "")
+    auth = _header(request, "authorization")
     if auth.startswith("Bot "):
         return auth[4:].strip()
-    header = request.headers.get("x-bot-token", "")
+    header = _header(request, "x-bot-token")
     if header:
         return header.strip()
     return None
@@ -87,7 +95,7 @@ def _check_user_state(user: VondicUser) -> VondicUser:
 async def authenticate_request(request: Request) -> AuthResult:
     """Единая точка проверки авторизации для эндпоинтов Django Bolt."""
     token = extract_bearer_or_cookie(request)
-    api_key = request.headers.get("x-api-key", "").strip()
+    api_key = _header(request, "x-api-key").strip()
     path = request.path
 
     if not token and not api_key:
@@ -98,7 +106,7 @@ async def authenticate_request(request: Request) -> AuthResult:
 
     # 1. OAuth 2.0 access token (хранится в Redis по ключу `oauth:token:{token}`)
     if token and token.startswith(OAUTH_ACCESS_TOKEN_PREFIX):
-        raw = cache.get(f"oauth:token:{token}")
+        raw = await cache.aget(f"oauth:token:{token}")
         if raw:
             data = json.loads(raw) if isinstance(raw, str) else raw
             user = await VondicUser.objects.filter(id=data["user_id"]).afirst()
@@ -114,7 +122,7 @@ async def authenticate_request(request: Request) -> AuthResult:
     # 2. Сессионный токен пользователя (Redis cache -> PostgreSQL `user_sessions`)
     if token:
         token_hash = sha256_hex(token)
-        cached_uid = cache.get(f"session:{token_hash}")
+        cached_uid = await cache.aget(f"session:{token_hash}")
         if cached_uid:
             user = await VondicUser.objects.filter(id=cached_uid).afirst()
             if user:
@@ -126,8 +134,20 @@ async def authenticate_request(request: Request) -> AuthResult:
             .afirst()
         )
         if session and not session.is_expired():
-            cache.set(f"session:{token_hash}", session.user_id, timeout=300)
+            await cache.aset(f"session:{token_hash}", session.user_id, timeout=300)
             return AuthResult(user=_check_user_state(session.user), method="session")
+
+        # Fallback для старых сессий, у которых ещё не заполнен access_token_sha256
+        legacy_session = (
+            await UserSession.objects.select_related("user")
+            .filter(access_token_lookup=token[:16])
+            .afirst()
+        )
+        if legacy_session and not legacy_session.is_expired():
+            from apps.core.crypto import verify_password
+            if legacy_session.access_token_hash == token_hash or verify_password(token, legacy_session.access_token_hash):
+                await cache.aset(f"session:{token_hash}", legacy_session.user_id, timeout=300)
+                return AuthResult(user=_check_user_state(legacy_session.user), method="session")
 
     # 3. API-ключ разработчика (`X-API-Key` или `Authorization: Bearer <api_key>`)
     candidate_key = api_key or token

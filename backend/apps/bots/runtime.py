@@ -57,7 +57,7 @@ async def authenticate_bot(bot_token: str) -> Optional[Bot]:
     """Поиск бота по токену с кэшированием в Redis на 5 минут."""
     token_hash = sha256_hex(bot_token)
     cache_key = f"bot_token:{token_hash}"
-    cached_id = cache.get(cache_key)
+    cached_id = await cache.aget(cache_key)
     if cached_id:
         bot = await Bot.objects.filter(id=cached_id, is_active=1).afirst()
         if bot:
@@ -65,7 +65,7 @@ async def authenticate_bot(bot_token: str) -> Optional[Bot]:
 
     bot = await Bot.objects.filter(bot_token_sha256=token_hash, is_active=1).afirst()
     if bot:
-        cache.set(cache_key, str(bot.id), timeout=300)
+        await cache.aset(cache_key, str(bot.id), timeout=300)
     return bot
 
 

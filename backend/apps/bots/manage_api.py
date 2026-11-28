@@ -68,7 +68,7 @@ async def rotate_bot_token(request: Request, bot_id: str) -> dict[str, Any]:
     if not bot:
         raise HTTPException(status_code=404, detail="Бот не найден")
     if bot.bot_token_sha256:
-        cache.delete(f"bot_token:{bot.bot_token_sha256}")
+        await cache.adelete(f"bot_token:{bot.bot_token_sha256}")
     new_token = f"vbot_{secrets.token_urlsafe(32)}"
     new_sha = sha256_hex(new_token)
     bot.bot_token_hash = new_sha

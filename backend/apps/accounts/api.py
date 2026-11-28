@@ -106,7 +106,7 @@ async def _create_session(
         last_active=now,
         expires_at=now + ttl,
     )
-    cache.set(f"session:{access_sha}", str(user.id), timeout=300)
+    await cache.aset(f"session:{access_sha}", str(user.id), timeout=300)
     return access_token, refresh_token, session
 
 
@@ -191,14 +191,25 @@ async def refresh_session(body: RefreshRequest) -> dict[str, Any]:
     await session.asave()
 
     if old_access_sha:
-        cache.delete(f"session:{old_access_sha}")
-    cache.set(f"session:{new_access_sha}", str(session.user_id), timeout=300)
+        await cache.adelete(f"session:{old_access_sha}")
+    await cache.aset(f"session:{new_access_sha}", str(session.user_id), timeout=300)
 
     return {
         "access_token": new_access,
         "refresh_token": new_refresh,
         "token_type": "Bearer",
     }
+
+
+@auth_router.post("/logout")
+async def logout(request: Request) -> dict[str, bool]:
+    from apps.core.auth import extract_bearer_or_cookie
+    token = extract_bearer_or_cookie(request)
+    if token:
+        token_sha = sha256_hex(token)
+        await cache.adelete(f"session:{token_sha}")
+        await UserSession.objects.filter(access_token_sha256=token_sha).adelete()
+    return {"logged_out": True}
 
 
 @auth_router.get("/me")
@@ -230,7 +241,7 @@ async def revoke_session(request: Request, session_id: str) -> dict[str, bool]:
     if not session:
         raise HTTPException(status_code=404, detail="Сессия не найдена")
     if session.access_token_sha256:
-        cache.delete(f"session:{session.access_token_sha256}")
+        await cache.adelete(f"session:{session.access_token_sha256}")
     await session.adelete()
     return {"revoked": True}
 
